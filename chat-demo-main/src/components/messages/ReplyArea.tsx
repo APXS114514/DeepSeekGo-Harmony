@@ -29,6 +29,7 @@ import {
   type Source,
   type Step,
 } from '../../services/chat/view.js'
+import { sanitizeHttpUrl } from '../../utils/url.js'
 import { Tooltip } from '../base/Tooltip.js'
 import { Markdown } from '../markdown/Markdown.js'
 import { SiteThumbnails } from '../search/SiteLogo.js'
@@ -287,7 +288,20 @@ const SearchRow = ({
         clickable && styles.clickable,
         entry === panelEntry && styles.active
       )}
+      role={clickable ? 'button' : undefined}
+      tabIndex={clickable ? 0 : undefined}
+      aria-expanded={clickable ? entry === panelEntry : undefined}
       onClick={clickable ? () => toggleSearchPanel(panelEntry, step.results) : undefined}
+      onKeyDown={
+        clickable
+          ? (event) => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault()
+                toggleSearchPanel(panelEntry, step.results)
+              }
+            }
+          : undefined
+      }
     >
       <span className={styles.rowIcon}>
         {failed ? <IconSearchWarningOutline16 /> : <IconSearchOutline16 />}
@@ -313,24 +327,29 @@ const ToolRow = ({
   </div>
 )
 
-const PageLink = ({ page, failedTip }: { page: PageItem; failedTip?: string }) => (
-  <span
-    className={clsx(styles.page, page.status === 'failed' ? styles.pageFailed : styles.pageDone)}
-  >
-    {page.status === 'failed' ? (
-      <Tooltip content={failedTip}>
+const PageLink = ({ page, failedTip }: { page: PageItem; failedTip?: string }) => {
+  const href = page.status === 'failed' ? undefined : sanitizeHttpUrl(page.url)
+  return (
+    <span
+      className={clsx(styles.page, page.status === 'failed' ? styles.pageFailed : styles.pageDone)}
+    >
+      {page.status === 'failed' ? (
+        <Tooltip content={failedTip}>
+          <span className={styles.pageText}>{page.title}</span>
+        </Tooltip>
+      ) : href ? (
+        <a className={styles.pageText} href={href} target="_blank" rel="noreferrer">
+          {page.title}
+        </a>
+      ) : (
         <span className={styles.pageText}>{page.title}</span>
-      </Tooltip>
-    ) : (
-      <a className={styles.pageText} href={page.url} target="_blank" rel="noreferrer">
-        {page.title}
-      </a>
-    )}
-    <span className={styles.pageIcon}>
-      <IconRightUpOutline14 />
+      )}
+      <span className={styles.pageIcon}>
+        <IconRightUpOutline14 />
+      </span>
     </span>
-  </span>
-)
+  )
+}
 
 /** 边想边搜打开的网页：「浏览 N 个页面」+ 最多 5 个页面 */
 const OpenRow = ({
@@ -361,7 +380,8 @@ const OpenRow = ({
             <PageLink key={page.id} page={page} failedTip={t('toolOpenFailTooltip')} />
           ))}
           {count > 5 ? (
-            <span
+            <button
+              type="button"
               className={styles.chip}
               onClick={() =>
                 toggleSearchPanel(
@@ -371,7 +391,7 @@ const OpenRow = ({
               }
             >
               {t('toolOpenViewAll')}
-            </span>
+            </button>
           ) : null}
         </>
       )}

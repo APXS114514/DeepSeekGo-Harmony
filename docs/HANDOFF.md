@@ -2,7 +2,8 @@
 
 ## 工作区
 
-- **当前版本**：源码 `1.7.0`（`versionCode: 1000024`），包名保持 `com.pocketchat.deepseek`（覆盖安装依赖）。接手时用 `git status --short` 和 `git log -1 --oneline` 查看状态。
+- **当前版本**：源码 `1.7.1`（`versionCode: 1000025`），包名保持 `com.pocketchat.deepseek`（覆盖安装依赖）。接手时用 `git status --short` 和 `git log -1 --oneline` 查看状态。
+- **1.7.1 审查修复与加固**：完成高/中/低危全量代码审查修复——鸿蒙原生层加固 `ShareInbox` 外部 `file://` URI 白名单与异步分块读取、`FileSaver`/`ShareOut` 零冗余分块异步写入、`Index` 的 `windowStatusChange` SysCap 守卫与 API 12–25 原生主题同步、`BackgroundReply` API 13–25 通知设置回退、`LocalSpeech`/`TextScanner`/`LocationService`/`WindowPrivacy`/`ShareOut` 资源与并发修复；前端加固 ZIP 炸弹体积与压缩比限制、来源与引用 `http:`/`https:` 校验、HTML/SVG 活跃附件下载隔离、鸿蒙应用内图片预览弹窗与文档原生保存、Mermaid `<img/...>` 与 SVG/CSS 清洗、`viewport.ts` 纵向缩放软键盘修复、`Spectrum` `-Infinity`/`NaN` 修复、`harmony.ts` 单路分发与 `AbortSignal` 支持、`memory.ts` 队列超时与版本冲突防护、`sse.ts` 中止语义、`store.ts`/`backup.ts` 持久化与无痕内存边界、朗读/录音重采样、浮层 `visualViewport` 与无障碍、顶层 `ErrorBoundary`。
 - **最近 HAP 包**（仅用户明确要求时打包当前源码；更早版本的包保存在本地 `HAPS/`，SHA-256 见 GitHub Releases 与 Git 历史）：
   - `1.7.0` 测试包：`HAPS/Deepseek-GO-1.7.0-unsigned.hap`（构建自 `ef65512`，`1000024`，SHA-256 `41268f01e4dfd9b87f636fc8713f5fc99108079af08ee7bac5a74925404b48c4`），在上一份测试包基础上统一附件入口、原生弹层提前回传结果、位置信息移至隐私并预渲染设置页签。HarmonyOS 26.0.0 SDK Release 构建跳过签名、无签名块；包内核对 `com.pocketchat.deepseek`、`1.7.0` / `1000024`、Release 非调试、最低 API 12、目标 API 26、`VIBRATE` 与 `APPROXIMATELY_LOCATION` 权限、`ohos.ability.shortcuts`、沉浸光感配置、155 个网页资源（与 `rawfile/chat/` 逐字节一致）、1024 × 1024 双图层启动器图标、欢迎页 Logo、上游许可证和图像授权声明。待用户签名安装真机实测。
   - 上一份 `1.7.0` 测试包归档为 `HAPS/Deepseek-GO-1.7.0-e82f2f1-unsigned.hap`（SHA-256 `6f6ced27f79281d4d845d65dbc6d2898ed2c1c099e8dd7f99143a8c75ee95a3d`）。
@@ -108,7 +109,7 @@
 - 单项运行：`node tests/harmony/run.mjs <片段>`；设置 `SHOTS_DIR=<目录>` 可保存截图。
 - 重新生成 README 截图：`pnpm screenshots`（脚本 `readme-shots.mjs`，输出到 `assets/images/screenshots/`）。
 
-当前回归脚本（18 项，全部使用模拟 DeepSeek API 与模拟 ArkWeb 端口）：
+当前回归脚本（19 项，全部使用模拟 DeepSeek API 与模拟 ArkWeb 端口）：
 
 - `adaptation`：顶栏对齐、返回手势分层、字体缩放、键盘安全区、无痕对话、后台通知、2in1 快捷键/右键菜单，以及旧内核备份导入、大附件进度、重开设置、合并跳重与损坏归档回滚。
 - `appearance-settings`：默认主题色、背景跟随主题色、设置项分隔。
@@ -124,6 +125,7 @@
 - `microphone-permission`：原生麦克风首次授权、连续录音、页面重建与权限撤销。
 - `motion-smoke`：键盘视口合并过渡、继承变量稳定、抽屉 `data-idle` 与常驻侧栏 `content-visibility: visible`、来源面板宽度稳定。
 - `quick-shortcuts`：四种桌面快捷动作、冷热启动派发与不支持时的提示。
+- `security-stability`：原生分享 URI/分块读写/SysCap 静态核对，以及 ZIP 炸弹拦截、外链协议过滤、Mermaid 清洗、鸿蒙图片应用内预览与 SVG 文档保存、纵向缩放软键盘、无 Key 分享与弹窗屏蔽快捷键。
 - `personalization`：自定义指令、记忆快照与前端提炼/整理/撤销、人设卡。
 - `settings-prerender`：设置首帧仅挂载当前页签、空闲分批预渲染与 `content-visibility: hidden` + `inert` 缓存、余额仅在选中「数据管理」时请求与重进刷新、切换复用 DOM 节点、回到顶部、耗时打点及页签首帧高亮。
 - `window-orientation`：悬停折痕实时/旧版坐标、非全屏回退与旋转策略。
@@ -131,7 +133,7 @@
 
 ### 静态检查与 HAP Release 打包
 
-- **上游 v0.1.4 集成验证**：类型检查、lint、鸿蒙网页构建与 18 项浏览器回归通过。历史导入使用模拟 ArkWeb 消息通道及本地 ZIP，未连接真机。
+- **1.7.1 全面验证与未签名包**：类型检查（`pnpm type`）、Lint（`pnpm lint`）、Web 与鸿蒙双端生产构建、19/19 项浏览器回归（含 `security-stability`）、HarmonyOS 26.0.0（`26.0.0.865`）`codelinter` 与 `hvigorw assembleHap` Release 打包及 HAP 元数据核验（`1.7.1` / `1000025`、`rawfile/chat/` 155/155 逐字节一致、无签名块、含 `LICENSE` 与 `ARTWORK-NOTICE.txt`）全部通过；未签名产物已归档至 `HAPS/Deepseek-GO-1.7.1-unsigned.hap`（SHA-256：`6d04a7ab6fb56af8a1acb93b858dd67998cc6c8659ba476c47dfd192640dee15`）；未连接真机。
 - **工具位置**：本机没有 pnpm、DevEco Studio 或系统 Java 时，命令行工具、Node 和 Java 的路径及等价命令见根目录 `AGENTS.local.md`。`PackageHap` 需要 Java，缺少时 ArkTS 编译通过但打包报 `00308018 Unknown Error`。
 - **前端检查**（在 `chat-demo-main/`）：`pnpm type`、`pnpm lint`、`pnpm build:harmony`、`pnpm build`。
 - **ArkTS 检查**（在 `harmony/`）：`codelinter -p default -e error entry/src/main/ets/...`。

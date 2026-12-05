@@ -31,7 +31,7 @@ export const Link = memo(function Link({
   }
 
   // 邮件地址显示链接文字。
-  if (node.url.startsWith('mailto:')) {
+  if (/^mailto:/i.test(node.url)) {
     return children
   }
 
@@ -48,6 +48,9 @@ export const Link = memo(function Link({
 /** Markdown 图片显示为指向图片地址的链接 */
 export function ImageAsLink({ node }: { node: Image }) {
   const url = sanitizeUrl(node.url)
+  if (!url) {
+    return node.alt || node.url
+  }
   return (
     <a href={url} title={node.title ?? ''} target="_blank" rel="noreferrer">
       {url}

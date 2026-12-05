@@ -31,6 +31,7 @@ const describeRecordingError = (error: unknown): TranslationMessage => {
  */
 export const useVoiceInput = (onText: (text: string) => void) => {
   const [status, setStatus] = useState<VoiceInputStatus>('idle')
+  const statusRef = useRef<VoiceInputStatus>('idle')
   /** 本次录音已录秒数，只在录音中递增 */
   const [seconds, setSeconds] = useState(0)
   const recordingRef = useRef<Recording | null>(null)
@@ -38,6 +39,11 @@ export const useVoiceInput = (onText: (text: string) => void) => {
   const operationRef = useRef(0)
   const onTextRef = useRef(onText)
   onTextRef.current = onText
+
+  const updateStatus = useCallback((next: VoiceInputStatus) => {
+    statusRef.current = next
+    setStatus(next)
+  }, [])
 
   const cancelOperation = useCallback(() => {
     operationRef.current++
@@ -49,8 +55,8 @@ export const useVoiceInput = (onText: (text: string) => void) => {
 
   const cancel = useCallback(() => {
     cancelOperation()
-    setStatus('idle')
-  }, [cancelOperation])
+    updateStatus('idle')
+  }, [cancelOperation, updateStatus])
 
   const finish = useCallback(async () => {
     const recording = recordingRef.current
@@ -69,12 +75,16 @@ export const useVoiceInput = (onText: (text: string) => void) => {
       } finally {
         recording.cancel()
       }
-      if (operationRef.current !== operation || !audio) {
+      if (operationRef.current !== operation) {
+        return
+      }
+      if (!audio) {
+        showToast({ key: 'voiceInputEmpty' })
         return
       }
       controller = new AbortController()
       controllerRef.current = controller
-      setStatus('transcribing')
+      updateStatus('transcribing')
       const text = await transcribe(useSettings.getState().apiKey ?? '', audio, controller.signal)
       if (controller.signal.aborted || operationRef.current !== operation) {
         return
@@ -91,25 +101,25 @@ export const useVoiceInput = (onText: (text: string) => void) => {
     } finally {
       if (operationRef.current === operation) {
         controllerRef.current = null
-        setStatus('idle')
+        updateStatus('idle')
       }
     }
-  }, [cancel])
+  }, [cancel, updateStatus])
 
   const toggle = useCallback(async () => {
     if (!AVAILABLE) {
       return
     }
-    if (status === 'recording') {
+    if (statusRef.current === 'recording') {
       await finish()
       return
     }
-    if (status === 'transcribing') {
+    if (statusRef.current === 'transcribing') {
       cancel()
       return
     }
     const operation = ++operationRef.current
-    setStatus('recording')
+    updateStatus('recording')
     try {
       const recording = await startRecording(() => {
         if (operationRef.current === operation) {
@@ -124,11 +134,11 @@ export const useVoiceInput = (onText: (text: string) => void) => {
       recordingRef.current = recording
     } catch (error) {
       if (operationRef.current === operation) {
-        setStatus('idle')
+        updateStatus('idle')
         showToast(describeRecordingError(error))
       }
     }
-  }, [status, finish, cancel])
+  }, [finish, cancel, updateStatus])
 
   useEffect(() => {
     if (status !== 'recording') {

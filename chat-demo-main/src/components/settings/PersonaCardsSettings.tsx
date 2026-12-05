@@ -1,5 +1,5 @@
 import clsx from 'clsx'
-import { useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useTranslate } from '../../i18n/index.js'
 import {
   MAX_PERSONA_CARDS,
@@ -37,20 +37,41 @@ export const PersonaCardsSettings = () => {
   const [editing, setEditing] = useState<PersonaDraft | null>(null)
   const [deleting, setDeleting] = useState<PersonaCard | null>(null)
   const full = cards.length >= MAX_PERSONA_CARDS
+  const promptingRef = useRef(false)
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   const requestDeleteCard = async (card: PersonaCard) => {
+    if (promptingRef.current) {
+      return
+    }
     if (
       __HARMONY_APP__ &&
       useDeviceFeatures.getState().immersiveUi &&
       useSettings.getState().immersiveLight
     ) {
+      promptingRef.current = true
       triggerDeviceHaptic('menu')
-      const result = await confirmDeviceAction({
-        title: t('personaDeleteTitle', { name: card.name }),
-        confirm: t('delete'),
-        cancel: t('cancel'),
-        danger: true,
-      })
+      let result: 'confirmed' | 'cancelled' | 'unavailable'
+      try {
+        result = await confirmDeviceAction({
+          title: t('personaDeleteTitle', { name: card.name }),
+          confirm: t('delete'),
+          cancel: t('cancel'),
+          danger: true,
+        })
+      } finally {
+        promptingRef.current = false
+      }
+      if (!mountedRef.current) {
+        return
+      }
       if (result === 'confirmed') {
         removePersonaCard(card.id)
         return

@@ -19,6 +19,10 @@ export const findHistory = async (
   signal: AbortSignal,
   onResults: (results: HistoryMatch[]) => void
 ) => {
+  if (!query.trim()) {
+    onResults([])
+    return
+  }
   const needle = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'iu')
   const results: HistoryMatch[] = []
 
@@ -30,7 +34,10 @@ export const findHistory = async (
       }
     }
   }
-  onResults([...results])
+  let reportedCount = results.length
+  if (reportedCount > 0) {
+    onResults([...results])
+  }
 
   for (let index = 0; index < sessions.length && results.length < MAX_RESULTS; index++) {
     throwIfAborted(signal)
@@ -64,10 +71,13 @@ export const findHistory = async (
       }
     }
     if (index % 12 === 11) {
-      onResults([...results])
+      if (results.length !== reportedCount) {
+        reportedCount = results.length
+        onResults([...results])
+      }
       await new Promise<void>((resolve) => window.setTimeout(resolve, 0))
     }
   }
-    throwIfAborted(signal)
+  throwIfAborted(signal)
   onResults(results)
 }

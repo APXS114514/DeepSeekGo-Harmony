@@ -202,23 +202,40 @@ const replyStatus = ({ status, stopReason }: AssistantMessage): ChatMessageStatu
 const contextTokens = ({ usage }: AssistantMessage) =>
   usage ? getInputTokens(usage) + usage.output_tokens : 0
 
-/** 消息按父节点优先重新编号为 1…n，保证 parent_id 小于 id。 */
+/** 消息按父节点优先重新编号为 1…n，保证 parent_id 小于 id（迭代实现，避免超长对话栈溢出）。 */
 const numberMessages = (messages: Message[]) => {
   const byId = new Map(messages.map((message) => [message.id, message]))
   const ids = new Map<string, number>()
   const ordered: Message[] = []
-  const visit = (message: Message, depth: number) => {
-    if (ids.has(message.id)) {
-      return
+  for (const start of messages) {
+    if (ids.has(start.id)) {
+      continue
     }
-    if (message.parentId) {
-      const parent = byId.get(message.parentId)
-      // 父节点缺失或成环时数据已损坏。
-      visit(parent && depth < messages.length ? parent : fail('backupInvalidBranches'), depth + 1)
+    const chain: Message[] = []
+    const visiting = new Set<string>()
+    let cursor: Message | undefined = start
+    while (cursor && !ids.has(cursor.id)) {
+      if (visiting.has(cursor.id)) {
+        fail('backupInvalidBranches')
+      }
+      visiting.add(cursor.id)
+      chain.push(cursor)
+      if (!cursor.parentId) {
+        break
+      }
+      const parent = byId.get(cursor.parentId)
+      if (!parent) {
+        fail('backupInvalidBranches')
+      }
+      cursor = parent
     }
-    ids.set(message.id, ordered.push(message))
+    for (let index = chain.length - 1; index >= 0; index--) {
+      const node = chain[index]
+      if (!ids.has(node.id)) {
+        ids.set(node.id, ordered.push(node))
+      }
+    }
   }
-  messages.forEach((message) => visit(message, 0))
   return { ordered, ids }
 }
 

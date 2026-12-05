@@ -60,6 +60,8 @@ export const startRecording = async (onLimit: () => void): Promise<Recording> =>
     analyser = context.createAnalyser()
     analyser.fftSize = 512
     analyser.smoothingTimeConstant = 0.2
+    const inputRate = context.sampleRate || SAMPLE_RATE
+    const maxInputSamples = Math.round(MAX_SECONDS * inputRate)
     const chunks: Float32Array[] = []
     let length = 0
     let limited = false
@@ -67,9 +69,10 @@ export const startRecording = async (onLimit: () => void): Promise<Recording> =>
       if (limited) {
         return
       }
-      chunks.push(new Float32Array(event.inputBuffer.getChannelData(0)))
-      length += BUFFER_SIZE
-      if (length >= MAX_SECONDS * SAMPLE_RATE) {
+      const data = event.inputBuffer.getChannelData(0)
+      chunks.push(new Float32Array(data))
+      length += data.length
+      if (length >= maxInputSamples) {
         limited = true
         onLimit()
       }
@@ -86,7 +89,7 @@ export const startRecording = async (onLimit: () => void): Promise<Recording> =>
     return {
       stop: async () => {
         release()
-        return length === 0 ? null : encodeWav(chunks, length)
+        return length === 0 ? null : encodeWav(chunks, length, inputRate)
       },
       cancel: release,
       analyser,
@@ -97,8 +100,34 @@ export const startRecording = async (onLimit: () => void): Promise<Recording> =>
   }
 }
 
-const encodeWav = (chunks: Float32Array[], length: number) => {
-  const samples = Math.min(length, MAX_SECONDS * SAMPLE_RATE)
+const resampleToTarget = (chunks: Float32Array[], length: number, inputRate: number): Float32Array => {
+  const merged = new Float32Array(length)
+  let offset = 0
+  for (const chunk of chunks) {
+    merged.set(chunk, offset)
+    offset += chunk.length
+  }
+  if (inputRate === SAMPLE_RATE) {
+    return merged
+  }
+  const ratio = inputRate / SAMPLE_RATE
+  const targetLength = Math.max(1, Math.min(MAX_SECONDS * SAMPLE_RATE, Math.round(length / ratio)))
+  const output = new Float32Array(targetLength)
+  for (let i = 0; i < targetLength; i++) {
+    const position = i * ratio
+    const index = Math.floor(position)
+    const fraction = position - index
+    const first = merged[index] ?? 0
+    const second = merged[Math.min(length - 1, index + 1)] ?? first
+    output[i] = first + (second - first) * fraction
+  }
+  return output
+}
+
+const encodeWav = (chunks: Float32Array[], length: number, inputRate: number) => {
+  const pcm =
+    inputRate === SAMPLE_RATE ? null : resampleToTarget(chunks, length, inputRate)
+  const samples = Math.min(pcm ? pcm.length : length, MAX_SECONDS * SAMPLE_RATE)
   const buffer = new ArrayBuffer(44 + samples * 2)
   const view = new DataView(buffer)
   const writeString = (offset: number, text: string) => {
@@ -121,7 +150,8 @@ const encodeWav = (chunks: Float32Array[], length: number) => {
   view.setUint32(40, samples * 2, true)
   let offset = 44
   let written = 0
-  for (const chunk of chunks) {
+  const sourceChunks = pcm ? [pcm] : chunks
+  for (const chunk of sourceChunks) {
     for (let i = 0; i < chunk.length && written < samples; i++, written++) {
       const sample = Math.max(-1, Math.min(1, chunk[i]))
       view.setInt16(offset, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true)

@@ -13,7 +13,8 @@ import styles from './HistorySearch.module.css'
 
 const useOpen = create(() => ({ open: false }))
 export const openHistorySearch = () => useOpen.setState({ open: true })
-const close = () => useOpen.setState({ open: false })
+export const closeHistorySearch = () => useOpen.setState({ open: false })
+const close = closeHistorySearch
 
 const Search = () => {
   const t = useTranslate()
@@ -71,9 +72,16 @@ const Search = () => {
         {status === 'searching'
           ? t('historySearching')
           : status === 'done'
-            ? t(results.length ? 'historySearchCount' : 'historySearchEmpty', {
-                count: results.length,
-              })
+            ? t(
+                results.length === 1
+                  ? 'historySearchCountOne'
+                  : results.length
+                    ? 'historySearchCount'
+                    : 'historySearchEmpty',
+                {
+                  count: results.length,
+                }
+              )
             : status === 'error'
               ? t('historySearchFailed')
               : ''}

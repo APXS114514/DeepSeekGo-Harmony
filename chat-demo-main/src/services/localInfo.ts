@@ -137,6 +137,34 @@ const mapLocationFailure = (status: number): LocationFallbackReason => {
   return 'failed'
 }
 
+type DeviceLocationResult = {
+  location: CoarseDeviceLocation | null
+  fallback: LocationFallbackReason | null
+  status: number
+}
+
+let pendingDeviceLocation: Promise<DeviceLocationResult> | null = null
+
+const raceAbort = <T>(promise: Promise<T>, signal: AbortSignal): Promise<T> => {
+  if (signal.aborted) {
+    return Promise.reject(signal.reason ?? new DOMException('Aborted', 'AbortError'))
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason ?? new DOMException('Aborted', 'AbortError'))
+    signal.addEventListener('abort', onAbort, { once: true })
+    void promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(value)
+      },
+      (error: unknown) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(error)
+      }
+    )
+  })
+}
+
 /** 仅在前台请求鸿蒙模糊定位，默认使用短时内存缓存避免连续追问重复定位。 */
 export const resolveDeviceLocation = async ({
   locale,
@@ -146,11 +174,7 @@ export const resolveDeviceLocation = async ({
   locale: Locale
   openSettings?: boolean
   forceRefresh?: boolean
-}): Promise<{
-  location: CoarseDeviceLocation | null
-  fallback: LocationFallbackReason | null
-  status: number
-}> => {
+}): Promise<DeviceLocationResult> => {
   if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
     return { location: null, fallback: 'failed', status: DeviceStatus.cancelled }
   }
@@ -158,25 +182,37 @@ export const resolveDeviceLocation = async ({
   if (!forceRefresh && state.location && Date.now() - state.updatedAt < DEVICE_LOCATION_TTL_MS) {
     return { location: state.location, fallback: null, status: DeviceStatus.ok }
   }
-  useDeviceLocationState.setState({ busy: true })
-  try {
-    const result = await requestDeviceLocation({ locale, openSettings })
-    if (result.status === DeviceStatus.ok && result.location) {
-      useDeviceLocationState.setState({
-        location: result.location,
-        updatedAt: Date.now(),
-        busy: false,
-        lastFallback: null,
-      })
-      return { location: result.location, fallback: null, status: DeviceStatus.ok }
-    }
-    const fallback = mapLocationFailure(result.status)
-    useDeviceLocationState.setState({ busy: false, lastFallback: fallback })
-    return { location: null, fallback, status: result.status }
-  } catch {
-    useDeviceLocationState.setState({ busy: false, lastFallback: 'failed' })
-    return { location: null, fallback: 'failed', status: DeviceStatus.failed }
+  if (pendingDeviceLocation && !openSettings) {
+    return pendingDeviceLocation
   }
+  useDeviceLocationState.setState({ busy: true })
+  let task: Promise<DeviceLocationResult> | null = null
+  task = (async (): Promise<DeviceLocationResult> => {
+    try {
+      const result = await requestDeviceLocation({ locale, openSettings })
+      if (result.status === DeviceStatus.ok && result.location) {
+        useDeviceLocationState.setState({
+          location: result.location,
+          updatedAt: Date.now(),
+          busy: false,
+          lastFallback: null,
+        })
+        return { location: result.location, fallback: null, status: DeviceStatus.ok }
+      }
+      const fallback = mapLocationFailure(result.status)
+      useDeviceLocationState.setState({ busy: false, lastFallback: fallback })
+      return { location: null, fallback, status: result.status }
+    } catch {
+      useDeviceLocationState.setState({ busy: false, lastFallback: 'failed' })
+      return { location: null, fallback: 'failed', status: DeviceStatus.failed }
+    } finally {
+      if (pendingDeviceLocation === task) {
+        pendingDeviceLocation = null
+      }
+    }
+  })()
+  pendingDeviceLocation = task
+  return task
 }
 
 // ---------- 本地问题与图表意图识别 ----------
@@ -760,7 +796,7 @@ export const prepareTurnLocalContext = async ({
     deviceLocationSupported &&
     (typeof document === 'undefined' || document.visibilityState === 'visible')
   ) {
-    const resolved = await resolveDeviceLocation({ locale })
+    const resolved = await raceAbort(resolveDeviceLocation({ locale }), signal)
     throwIfAborted(signal)
     if (resolved.location) {
       const label = formatCoarseLocation(resolved.location, locale)

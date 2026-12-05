@@ -31,12 +31,13 @@ export const Select = <T extends string>({
 }) => {
   const listId = useId()
   const [open, setOpen] = useState(false)
+  const active = open && !disabled
   const current = options.find((option) => option.value === value)
   // 菜单贴右侧展开，最多 320px 高，超出在菜单内滚动
   const { anchorRef, floatingRef, position } = useAnchoredPosition<
     HTMLButtonElement,
     HTMLDivElement
-  >(open, { align: 'end', maxHeight: 320, minSpace: 160 })
+  >(active, { align: 'end', maxHeight: 320, minSpace: 160 })
   // Esc 只关菜单，不让外层弹窗一起关闭
   const close = (restore: boolean) => {
     setOpen(false)
@@ -44,12 +45,12 @@ export const Select = <T extends string>({
       anchorRef.current?.focus({ preventScroll: true })
     }
   }
-  useDismiss(open, [anchorRef, floatingRef], (reason) => close(reason === 'escape'), {
+  useDismiss(active, [anchorRef, floatingRef], (reason) => close(reason === 'escape'), {
     captureEscape: true,
   })
-  useBackLayer(open, () => close(true))
+  useBackLayer(active, () => close(true))
   useLayoutEffect(() => {
-    if (open) {
+    if (active) {
       const list = floatingRef.current
       const item =
         list?.querySelector<HTMLButtonElement>('[aria-selected=true]') ??
@@ -57,7 +58,7 @@ export const Select = <T extends string>({
       item?.focus({ preventScroll: true })
       item?.scrollIntoView({ block: 'nearest' })
     }
-  }, [floatingRef, open])
+  }, [active, floatingRef])
   const navigate = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === 'Tab') {
       close(true)
@@ -86,11 +87,11 @@ export const Select = <T extends string>({
       <button
         ref={anchorRef}
         type="button"
-        className={clsx(styles.trigger, open && styles.open, className)}
+        className={clsx(styles.trigger, active && styles.open, className)}
         aria-label={ariaLabel}
         aria-haspopup="listbox"
-        aria-expanded={open}
-        aria-controls={open ? listId : undefined}
+        aria-expanded={active}
+        aria-controls={active ? listId : undefined}
         onKeyDown={(event) => {
           if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
             event.preventDefault()

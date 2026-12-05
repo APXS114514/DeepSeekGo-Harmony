@@ -194,12 +194,17 @@ export const uploadAttachment = (
   setTask(id, { status: 'uploading' })
   const promise = enqueueUpload(apiKey, blob, name, isImage, controller.signal)
     .then((serverId) => {
+      if (controller.signal.aborted) {
+        throw getAbortReason(controller.signal)
+      }
       setTask(id, { status: 'done', serverId, imageSizeChecked: isImage || undefined })
       return serverId
     })
     .catch((error: unknown) => {
       if (controller.signal.aborted) {
-        setTask(id, null)
+        if (pending.get(id)?.controller === controller) {
+          setTask(id, null)
+        }
       } else {
         setTask(id, {
           status: 'error',
@@ -215,13 +220,21 @@ export const uploadAttachment = (
       }
       throw error
     })
-    .finally(() => pending.delete(id))
+    .finally(() => {
+      if (pending.get(id)?.controller === controller) {
+        pending.delete(id)
+      }
+    })
   pending.set(id, { promise, controller })
   return promise
 }
 
 export const cancelUpload = (id: string) => {
-  pending.get(id)?.controller.abort()
+  const active = pending.get(id)
+  if (active) {
+    pending.delete(id)
+    active.controller.abort()
+  }
   setTask(id, null)
 }
 
@@ -237,7 +250,11 @@ const MIME_BY_EXT: Record<string, string> = {
 /** 取文件的 MIME：优先用浏览器给出的类型，缺失时按扩展名推断 */
 export const resolveMimeType = (file: File) => file.type || MIME_BY_EXT[getFileExt(file.name)] || ''
 
-export const isImage = (mimeType: string) => mimeType.startsWith('image/')
+/** SVG 含脚本风险且不适用光栅缩放，按普通文本/数据附件处理。 */
+export const isImage = (mimeType: string) => {
+  const lower = mimeType.toLowerCase()
+  return lower.startsWith('image/') && lower !== 'image/svg+xml'
+}
 
 /** 文件扩展名（大写），用于卡片元信息 */
 export const getExtension = (name: string) => {

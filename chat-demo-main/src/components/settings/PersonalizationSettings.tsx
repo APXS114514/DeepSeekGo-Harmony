@@ -1,5 +1,5 @@
 import clsx from 'clsx'
-import { useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useTranslate, type TranslationKey } from '../../i18n/index.js'
 import { consolidateMemories } from '../../services/memory.js'
 import {
@@ -169,7 +169,10 @@ const MemorySetting = () => {
     try {
       const count = await consolidateMemories()
       setPrevious(before)
-      showToast({ key: 'memoryOrganized', params: { count } })
+      showToast({
+        key: count === 1 ? 'memoryOrganizedOne' : 'memoryOrganized',
+        params: { count },
+      })
     } catch {
       showToast({ key: 'memoryOrganizeFailed', type: 'error' })
     } finally {
@@ -177,20 +180,41 @@ const MemorySetting = () => {
     }
   }
 
+  const promptingClearRef = useRef(false)
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
   const requestClearMemories = async () => {
+    if (promptingClearRef.current) {
+      return
+    }
     if (
       __HARMONY_APP__ &&
       useDeviceFeatures.getState().immersiveUi &&
       useSettings.getState().immersiveLight
     ) {
+      promptingClearRef.current = true
       triggerDeviceHaptic('menu')
-      const result = await confirmDeviceAction({
-        title: t('memoryClearTitle'),
-        message: t('memoryClearDescription'),
-        confirm: t('memoryClear'),
-        cancel: t('cancel'),
-        danger: true,
-      })
+      let result: 'confirmed' | 'cancelled' | 'unavailable'
+      try {
+        result = await confirmDeviceAction({
+          title: t('memoryClearTitle'),
+          message: t('memoryClearDescription'),
+          confirm: t('memoryClear'),
+          cancel: t('cancel'),
+          danger: true,
+        })
+      } finally {
+        promptingClearRef.current = false
+      }
+      if (!mountedRef.current) {
+        return
+      }
       if (result === 'confirmed') {
         clearMemories()
         setPrevious(null)

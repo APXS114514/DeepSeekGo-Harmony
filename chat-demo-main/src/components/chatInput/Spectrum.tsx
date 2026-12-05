@@ -70,23 +70,26 @@ export const Spectrum = ({ getAnalyser }: { getAnalyser: () => AnalyserNode | nu
         }
         analyser.getFloatFrequencyData(data)
       }
+      const sampleDb = (value: number) => (Number.isFinite(value) ? Math.max(DB_FLOOR, value) : DB_FLOOR)
       for (let index = 0; index < count; index += 1) {
         let target = 0
         if (analyser) {
           const { from, to, center } = ranges[index]
-          let peak = -Infinity
+          let peak = DB_FLOOR
           if (to - from <= 1) {
             // 频段窄于一个 bin：在相邻 bin 之间线性插值，避免低频几根柱子完全同步
-            const base = Math.min(data.length - 2, Math.floor(center))
-            const weight = center - base
-            peak = data[base] * (1 - weight) + data[base + 1] * weight
+            const base = Math.min(data.length - 2, Math.max(0, Math.floor(center)))
+            const weight = Math.max(0, Math.min(1, center - base))
+            peak = sampleDb(data[base]) * (1 - weight) + sampleDb(data[base + 1]) * weight
           } else {
             for (let bin = from; bin < to; bin += 1) {
-              peak = Math.max(peak, data[bin])
+              peak = Math.max(peak, sampleDb(data[bin]))
             }
           }
           const db = peak + tilts[index]
-          target = Math.min(1, Math.max(0, (db - DB_FLOOR) / (DB_CEIL - DB_FLOOR)))
+          target = Number.isFinite(db)
+            ? Math.min(1, Math.max(0, (db - DB_FLOOR) / (DB_CEIL - DB_FLOOR)))
+            : 0
         }
         targets[index] = target
       }
@@ -94,7 +97,8 @@ export const Spectrum = ({ getAnalyser }: { getAnalyser: () => AnalyserNode | nu
         // 和相邻频段做加权平均，填平谐波之间的空隙
         const prev = targets[Math.max(0, index - 1)]
         const next = targets[Math.min(count - 1, index + 1)]
-        const target = (prev + targets[index] * 2 + next) / 4
+        const rawTarget = (prev + targets[index] * 2 + next) / 4
+        const target = Number.isFinite(rawTarget) ? rawTarget : 0
         // 起几乎即时，落稍缓，避免闪烁又不拖尾
         levels[index] += (target - levels[index]) * (target > levels[index] ? 0.8 : 0.35)
         const height = BAR_MIN + (BAR_MAX - BAR_MIN) * levels[index]

@@ -29,7 +29,10 @@ for (const path of await readdir(join(assets, 'static'), {
   withFileTypes: true,
 })) {
   if (!path.isFile() || path.name.endsWith('.LICENSE.txt')) continue
-  assert(nativePath.test(join(path.parentPath, path.name).slice(assets.length)), path.name)
+  assert(
+    nativePath.test(join(path.parentPath, path.name).slice(assets.length).replaceAll('\\', '/')),
+    path.name
+  )
 }
 const browser = await chromium.launch({ ...launchOptions, args: ['--no-sandbox'] })
 try {
@@ -287,8 +290,8 @@ try {
     )
   )
   assert(
-    (await readFile('harmony/AppScope/resources/base/media/app_icon.png')).equals(
-      await readFile('assets/images/app-icon.png')
+    (await readFile(join(root, 'harmony/AppScope/resources/base/media/app_icon.png'))).equals(
+      await readFile(join(root, 'assets/images/app-icon.png'))
     )
   )
   await page.screenshot({ path: join(shots, 'deepseek-go-welcome-with-logo.png') })

@@ -61,6 +61,7 @@ interface WebWindowUi {
 struct Index {
   private readonly controller: webview.WebviewController = new webview.WebviewController();
   private devicePort: webview.WebMessagePort | null = null;
+  @State private portConnected: boolean = false;
   private bridge: DeviceBridge | null = null;
   private webMicrophone: WebMicrophonePermission | null = null;
   private mainWindow: window.Window | null = null;
@@ -71,6 +72,9 @@ struct Index {
   private scanSourceDialog?: CustomDialogController;
   private nativeMenuDialog?: CustomDialogController;
   private nativeConfirmDialog?: CustomDialogController;
+  private cancelScanSource?: () => void;
+  private cancelNativeMenu?: () => void;
+  private cancelNativeConfirm?: () => void;
   @State private toolsSheetOpen: boolean = false;
   @State private toolsSheetPayload: NativeSheetPayload = { title: '', sections: [], cancel: '' };
   private toolsSheetSelected: string = '';
@@ -132,7 +136,13 @@ struct Index {
       this.mainWindow = mainWindow;
       mainWindow.on('avoidAreaChange', this.updateInsets);
       mainWindow.on('windowSizeChange', this.updateInsets);
-      mainWindow.on('windowStatusChange', this.onWindowStatusChange);
+      if (canIUse('SystemCapability.Window.SessionManager')) {
+        try {
+          mainWindow.on('windowStatusChange', this.onWindowStatusChange);
+        } catch (error) {
+          hilog.warn(0x0000, 'PocketChat', 'Unable to observe window status: %{public}d', (error as BusinessError).code);
+        }
+      }
       this.updateInsets();
       this.updateSystemBars();
     }).catch((error: BusinessError) => {
@@ -339,13 +349,16 @@ struct Index {
       default:
         return;
     }
-    // API 26 是原生光感菜单的最低版本。主题偏好用于当前 UIAbility。
-    if (this.nativeColorMode === mode || deviceInfo.sdkApiVersion < 26) {
+    if (this.nativeColorMode === mode) {
       return;
     }
     try {
       const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      context.setColorMode(mode);
+      if (deviceInfo.sdkApiVersion >= 18) {
+        context.setColorMode(mode);
+      } else {
+        context.getApplicationContext().setColorMode(mode);
+      }
       this.nativeColorMode = mode;
     } catch (error) {
       hilog.warn(0x0000, 'PocketChat', 'Unable to update native theme: %{public}d', (error as BusinessError).code);
@@ -387,6 +400,7 @@ struct Index {
       const ports = this.controller.createWebMessagePorts();
       const port = ports[0];
       this.devicePort = port;
+      this.portConnected = true;
       port.onMessageEvent((message) => bridge.handle(message, port, (value) => this.applyWindowUi(value)));
       this.controller.postMessage(PORT_MESSAGE, [ports[1]], APP_ORIGIN);
       this.sendWindowLayout();
@@ -417,14 +431,18 @@ struct Index {
       }
       this.devicePort = null;
     }
+    this.portConnected = false;
   }
 
   aboutToDisappear(): void {
     this.disposed = true;
+    this.cancelScanSource?.();
+    this.cancelNativeMenu?.();
+    this.cancelNativeConfirm?.();
     this.scanSourceDialog?.close();
     this.nativeMenuDialog?.close();
     this.nativeConfirmDialog?.close();
-    this.finishToolsSheet(null);
+    this.finishToolsSheet(null, true);
     this.closeDevicePort();
     ShareInbox.unsubscribe(this.flushShares);
     this.bridge?.dispose();
@@ -442,9 +460,15 @@ struct Index {
     try {
       this.mainWindow?.off('avoidAreaChange', this.updateInsets);
       this.mainWindow?.off('windowSizeChange', this.updateInsets);
-      this.mainWindow?.off('windowStatusChange', this.onWindowStatusChange);
     } catch (error) {
       hilog.warn(0x0000, 'PocketChat', 'Unable to stop observing window: %{public}d', (error as BusinessError).code);
+    }
+    if (canIUse('SystemCapability.Window.SessionManager')) {
+      try {
+        this.mainWindow?.off('windowStatusChange', this.onWindowStatusChange);
+      } catch (error) {
+        hilog.warn(0x0000, 'PocketChat', 'Unable to stop observing window status: %{public}d', (error as BusinessError).code);
+      }
     }
     this.mainWindow = null;
   }
@@ -461,18 +485,22 @@ struct Index {
       { headerKey: 'X-Content-Type-Options', headerValue: 'nosniff' },
       { headerKey: 'Cache-Control', headerValue: 'no-store' }
     ]);
-    response.setResponseEncoding('utf-8');
     try {
       if (path !== '/index.html' && !PACKAGED_PATH.test(path)) {
         throw new Error('Unknown asset path');
       }
       const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
       const bytes = context.resourceManager.getRawFileContentSync('chat' + path);
+      const mime = MEDIA_TYPES.get(path.substring(path.lastIndexOf('.') + 1)) ?? 'text/plain';
+      if (mime.startsWith('text/')) {
+        response.setResponseEncoding('utf-8');
+      }
       response.setResponseData(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
-      response.setResponseMimeType(MEDIA_TYPES.get(path.substring(path.lastIndexOf('.') + 1)) ?? 'text/plain');
+      response.setResponseMimeType(mime);
       response.setResponseCode(200);
       response.setReasonMessage('OK');
     } catch {
+      response.setResponseEncoding('utf-8');
       response.setResponseData('页面资源加载失败，请重新构建前端界面。');
       response.setResponseMimeType('text/plain');
       response.setResponseCode(404);
@@ -490,7 +518,11 @@ struct Index {
     }
     this.webMicrophone.authorize(request, () => this.devicePort === port).catch((error: BusinessError) => {
       hilog.warn(0x0000, 'PocketChat', 'Cannot authorize web microphone: %{public}d', error.code);
-      request.deny();
+      try {
+        request.deny();
+      } catch {
+        // 请求对象可能已消费或失效。
+      }
     });
   }
 
@@ -507,10 +539,12 @@ struct Index {
           clearTimeout(timer);
           if (this.scanSourceDialog === dialog) {
             this.scanSourceDialog = undefined;
+            this.cancelScanSource = undefined;
           }
           resolve(result);
         }
       };
+      this.cancelScanSource = () => finish(null);
       try {
         dialog = new CustomDialogController({
           builder: ScanSourceDialog({
@@ -553,10 +587,12 @@ struct Index {
           clearTimeout(timer);
           if (this.nativeMenuDialog === dialog) {
             this.nativeMenuDialog = undefined;
+            this.cancelNativeMenu = undefined;
           }
           resolve(result);
         }
       };
+      this.cancelNativeMenu = () => finish(null);
       try {
         dialog = new CustomDialogController({
           builder: NativeMenuDialog({
@@ -598,10 +634,12 @@ struct Index {
           clearTimeout(timer);
           if (this.nativeConfirmDialog === dialog) {
             this.nativeConfirmDialog = undefined;
+            this.cancelNativeConfirm = undefined;
           }
           resolve(result);
         }
       };
+      this.cancelNativeConfirm = () => finish(null);
       try {
         dialog = new CustomDialogController({
           builder: NativeConfirmDialog({
@@ -632,22 +670,24 @@ struct Index {
 
   private presentToolsSheet(payload: NativeSheetPayload): Promise<string | null> {
     return new Promise<string | null>((resolve) => {
-      this.finishToolsSheet(null);
+      this.finishToolsSheet(null, true);
       this.toolsSheetSelected = '';
       this.toolsSheetAppeared = false;
       this.toolsSheetPayload = payload;
       this.toolsSheetResolve = resolve;
       this.toolsSheetTimer = setTimeout(() => {
-        this.finishToolsSheet(null);
+        this.finishToolsSheet(null, true);
       }, 2000);
       this.toolsSheetOpen = true;
     });
   }
 
-  private finishToolsSheet(result?: string | null): void {
+  private finishToolsSheet(result?: string | null, closeSheet: boolean = false): void {
     clearTimeout(this.toolsSheetTimer);
     this.toolsSheetTimer = -1;
-    this.toolsSheetOpen = false;
+    if (closeSheet) {
+      this.toolsSheetOpen = false;
+    }
     const resolve = this.toolsSheetResolve;
     if (!resolve) {
       return;
@@ -711,7 +751,7 @@ struct Index {
         .onLoadIntercept((event) => event.data.getRequestUrl() !== APP_PAGE)
         // ArkWeb accepts null to continue loading, although the SDK callback type omits it.
         .onInterceptRequest((event) => this.getLocalResponse(event.request.getRequestUrl()) as WebResourceResponse)
-      if (this.windowUi.mobile && !this.windowUi.covered && !this.pageZoomed && this.devicePort) {
+      if (this.windowUi.mobile && !this.windowUi.covered && !this.pageZoomed && this.portConnected) {
         Column() {
           ChatHeader({
             title: this.windowUi.title,

@@ -211,33 +211,34 @@ export const updateStagingFileTypes = async (
     return
   }
   const tx = (await getDB()).transaction('sessionsStaging', 'readwrite')
-  await Promise.all([
-    (async () => {
-      for (const sessionId of sessionIds) {
-        const session = await tx.store.get(sessionId)
-        if (!session) {
+  try {
+    for (const sessionId of sessionIds) {
+      const session = await tx.store.get(sessionId)
+      if (!session) {
+        continue
+      }
+      let changed = false
+      for (const message of session.messages) {
+        if (message.role !== 'user') {
           continue
         }
-        let changed = false
-        for (const message of session.messages) {
-          if (message.role !== 'user') {
-            continue
+        for (const file of message.files) {
+          const type = types.get(file.id)
+          if (type && file.mimeType !== type) {
+            file.mimeType = type
+            changed = true
           }
-          for (const file of message.files) {
-            const type = types.get(file.id)
-            if (type && file.mimeType !== type) {
-              file.mimeType = type
-              changed = true
-            }
-          }
-        }
-        if (changed) {
-          await tx.store.put(session)
         }
       }
-    })(),
-    tx.done,
-  ])
+      if (changed) {
+        await tx.store.put(session)
+      }
+    }
+    await tx.done
+  } catch (error) {
+    abortTransaction(tx)
+    throw error
+  }
 }
 
 /**

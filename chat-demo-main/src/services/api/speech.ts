@@ -25,6 +25,8 @@ export const transcribe = async (
     method: 'POST',
     headers: { Authorization: `Bearer ${apiKey}` },
     body: form,
+    cache: 'no-store',
+    redirect: 'error',
     signal,
   })
   const raw = await response.text()
@@ -56,6 +58,8 @@ export const synthesize = async (
     method: 'POST',
     headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ text, voice_id: voice, format: 'pcm', filter_markdown: true }),
+    cache: 'no-store',
+    redirect: 'error',
     signal,
   })
   if (!response.body) {

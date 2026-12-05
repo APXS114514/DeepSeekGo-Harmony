@@ -116,17 +116,25 @@ export const toggleReadAloud = (
 
   void (async () => {
     let nextTime = 0
-    let lastSource: AudioBufferSourceNode | null = null
+    let scheduled = false
+    let activeSources = 0
+    let streamDone = false
     let rest = new Uint8Array(0)
+    let reader: ReadableStreamDefaultReader<Uint8Array> | null = null
+    let onAbort: (() => void) | null = null
     try {
+      if (context.state === 'suspended') {
+        await context.resume().catch(() => {})
+      }
       const stream = await synthesize(
         apiKey ?? '',
         text,
         ttsVoice === 'tide' ? 'tide' : 'stella',
         controller.signal
       )
-      const reader = stream.getReader()
-      controller.signal.addEventListener('abort', () => void reader.cancel().catch(() => {}))
+      reader = stream.getReader()
+      onAbort = () => void reader?.cancel().catch(() => {})
+      controller.signal.addEventListener('abort', onAbort, { once: true })
       for (;;) {
         const { done, value } = await reader.read()
         if (done || controller.signal.aborted) {
@@ -145,24 +153,41 @@ export const toggleReadAloud = (
         const source = context.createBufferSource()
         source.buffer = buffer
         source.connect(context.destination)
+        // 统计未播完的片段数，防止最后一段在流结束前已播完导致永久停留在 playing。
+        activeSources++
+        source.onended = () => {
+          activeSources--
+          if (streamDone && activeSources <= 0) {
+            finish(controller)
+          }
+        }
         // 网络慢于播放时从当前时间续上，不补播过去的时间
-        nextTime = Math.max(nextTime, context.currentTime + (lastSource ? 0 : START_DELAY))
+        nextTime = Math.max(nextTime, context.currentTime + (scheduled ? 0 : START_DELAY))
         source.start(nextTime)
         nextTime += buffer.duration
-        lastSource = source
+        scheduled = true
         if (useReadAloud.getState().status === 'loading') {
           useReadAloud.setState({ status: 'playing' })
         }
       }
-      if (lastSource) {
-        lastSource.onended = () => finish(controller)
-      } else {
+      streamDone = true
+      if (controller.signal.aborted || activeSources <= 0) {
         finish(controller)
       }
     } catch (error) {
       if (!controller.signal.aborted) {
         finish(controller)
         onError(error)
+      }
+    } finally {
+      if (onAbort) {
+        controller.signal.removeEventListener('abort', onAbort)
+      }
+      if (reader) {
+        if (!streamDone) {
+          await reader.cancel().catch(() => {})
+        }
+        reader.releaseLock()
       }
     }
   })()

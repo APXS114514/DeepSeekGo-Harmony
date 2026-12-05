@@ -549,10 +549,11 @@ export const ChartBlock = memo(function ChartBlock({
   const t = useTranslate()
   const locale = useSettings((state) => state.locale)
   const spec = useMemo(() => parseChartSpec(code), [code])
+  const metrics = useMemo(() => (spec ? getChartMetrics(spec, locale) : null), [spec, locale])
   const [activeIndex, setActiveIndex] = useState<number | null>(null)
   const [hiddenSeries, setHiddenSeries] = useState<number[]>([])
 
-  if (!spec) {
+  if (!spec || !metrics) {
     return (
       <div className={styles.status} role="status">
         {loading ? t('chartLoading') : t('chartRenderFail')}
@@ -560,7 +561,6 @@ export const ChartBlock = memo(function ChartBlock({
     )
   }
 
-  const metrics = getChartMetrics(spec, locale)
   const safeActiveIndex =
     activeIndex !== null && activeIndex < spec.categories.length ? activeIndex : null
   const visibleSeries = spec.series

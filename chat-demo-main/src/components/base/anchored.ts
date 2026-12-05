@@ -49,17 +49,36 @@ export type AnchoredOptions = {
   measureKey?: unknown
 }
 
-const clampLeft = (left: number, width: number) =>
-  Math.max(VIEWPORT_PADDING, Math.min(left, window.innerWidth - width - VIEWPORT_PADDING))
+const getViewportBounds = () => {
+  const viewport = window.visualViewport
+  if (!viewport) {
+    return { top: 0, left: 0, right: window.innerWidth, bottom: window.innerHeight }
+  }
+  return {
+    top: viewport.offsetTop,
+    left: viewport.offsetLeft,
+    right: viewport.offsetLeft + viewport.width,
+    bottom: viewport.offsetTop + viewport.height,
+  }
+}
 
-const alignLeft = (anchor: DOMRect, width: number, align: Align, alignOffset: number) => {
+const clampLeft = (left: number, width: number, bounds: { left: number; right: number }) =>
+  Math.max(bounds.left + VIEWPORT_PADDING, Math.min(left, bounds.right - width - VIEWPORT_PADDING))
+
+const alignLeft = (
+  anchor: DOMRect,
+  width: number,
+  align: Align,
+  alignOffset: number,
+  bounds: { left: number; right: number }
+) => {
   if (align === 'center') {
-    return clampLeft(anchor.left + anchor.width / 2 - width / 2 + alignOffset, width)
+    return clampLeft(anchor.left + anchor.width / 2 - width / 2 + alignOffset, width, bounds)
   }
   if (align === 'end') {
-    return Math.max(VIEWPORT_PADDING, anchor.right - width + alignOffset)
+    return Math.max(bounds.left + VIEWPORT_PADDING, anchor.right - width + alignOffset)
   }
-  return clampLeft(anchor.left + alignOffset, width)
+  return clampLeft(anchor.left + alignOffset, width, bounds)
 }
 
 /** 只有一侧放得下时用那一侧；两侧都放得下用优先侧；都放不下时退到空间更大的一侧 */
@@ -129,15 +148,16 @@ export const useAnchoredPosition = <T extends HTMLElement, F extends HTMLElement
       return
     }
     const rect = anchor.getBoundingClientRect()
-    const spaceAbove = rect.top - offset - VIEWPORT_PADDING
-    const spaceBelow = window.innerHeight - rect.bottom - offset - VIEWPORT_PADDING
+    const bounds = getViewportBounds()
+    const spaceAbove = rect.top - bounds.top - offset - VIEWPORT_PADDING
+    const spaceBelow = bounds.bottom - rect.bottom - offset - VIEWPORT_PADDING
 
     if (maxHeight === undefined) {
       const { width, height } = floating.getBoundingClientRect()
       const resolved = resolveSide(spaceAbove, spaceBelow, side, height)
       applyPosition({
         top: resolved === 'top' ? rect.top - offset - height : rect.bottom + offset,
-        left: alignLeft(rect, width, align, alignOffset),
+        left: alignLeft(rect, width, align, alignOffset, bounds),
       })
       return
     }
@@ -149,9 +169,12 @@ export const useAnchoredPosition = <T extends HTMLElement, F extends HTMLElement
     applyPosition({
       top:
         resolved === 'top'
-          ? Math.max(VIEWPORT_PADDING, rect.top - offset - height)
+          ? Math.max(bounds.top + VIEWPORT_PADDING, rect.top - offset - height)
           : rect.bottom + offset,
-      right: Math.max(VIEWPORT_PADDING, window.innerWidth - rect.right),
+      right: Math.max(
+        window.innerWidth - bounds.right + VIEWPORT_PADDING,
+        window.innerWidth - rect.right
+      ),
       maxHeight: height,
     })
   }, [align, alignOffset, applyPosition, floatingRef, getAnchor, maxHeight, minSpace, offset, side])
@@ -181,12 +204,17 @@ export const useAnchoredPosition = <T extends HTMLElement, F extends HTMLElement
     if (anchor) {
       observer.observe(anchor)
     }
+    const viewport = window.visualViewport
     window.addEventListener('scroll', update, { capture: true, passive: true })
     window.addEventListener('resize', update, { passive: true })
+    viewport?.addEventListener('resize', update, { passive: true })
+    viewport?.addEventListener('scroll', update, { passive: true })
     return () => {
       observer.disconnect()
       window.removeEventListener('scroll', update, { capture: true })
       window.removeEventListener('resize', update)
+      viewport?.removeEventListener('resize', update)
+      viewport?.removeEventListener('scroll', update)
     }
   }, [floatingRef, getAnchor, open, update])
 

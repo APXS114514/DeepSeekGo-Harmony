@@ -22,6 +22,7 @@ export class WindowPrivacy {
     if (!canIUse('SystemCapability.WindowManager.WindowManager.Core')) {
       return;
     }
+    this.enabled = false;
     try {
       this.settings = preferences.getPreferencesSync(context, { name: 'window_privacy' });
       this.mainWindow = mainWindow;
@@ -32,6 +33,12 @@ export class WindowPrivacy {
     } catch {
       hilog.warn(0x0000, 'PocketChat', 'Cannot restore window privacy');
     }
+  }
+
+  detach(): void {
+    this.mainWindow = undefined;
+    this.settings = undefined;
+    this.enabled = false;
   }
 
   async set(enabled: boolean): Promise<number> {

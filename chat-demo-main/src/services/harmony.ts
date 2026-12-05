@@ -1,5 +1,6 @@
 import { create } from 'zustand'
-import { throwIfAborted } from '../utils/abort.js'
+import { getAbortReason, throwIfAborted } from '../utils/abort.js'
+import { sanitizeHttpUrl } from '../utils/url.js'
 import type { ThemePreference } from './settings.js'
 
 const PORT_MESSAGE = 'pocket-chat-device-port'
@@ -131,9 +132,37 @@ const edges = ['top', 'right', 'bottom', 'left'] as const
 let horizontalInsets = 0
 export const getHorizontalInsets = () => horizontalInsets
 
+type PendingRequest = {
+  resolve: (reply: DeviceReply) => void
+  reject: (error: unknown) => void
+  cleanup: () => void
+}
+const pendingRequests = new Map<number, PendingRequest>()
+
+const rejectPendingRequests = (error: Error) => {
+  for (const [id, pending] of pendingRequests) {
+    pendingRequests.delete(id)
+    pending.cleanup()
+    pending.reject(error)
+  }
+}
+
 const onWindowMessage = (event: MessageEvent<string>) => {
   try {
     const message = JSON.parse(event.data)
+    if (
+      Number.isInteger(message?.id) &&
+      Number.isInteger(message?.status) &&
+      typeof message?.value === 'string'
+    ) {
+      const pending = pendingRequests.get(message.id)
+      if (pending) {
+        pendingRequests.delete(message.id)
+        pending.cleanup()
+        pending.resolve(message as DeviceReply)
+      }
+      return
+    }
     if (message?.type === 'window-action') {
       if (
         message.action === 'sidebar' ||
@@ -250,6 +279,7 @@ const portReady = __HARMONY_APP__
         ) {
           return
         }
+        rejectPendingRequests(new Error('WEB_PORT'))
         connectedPort?.close()
         connectedPort = event.ports[0]
         connectedPort.addEventListener('message', onWindowMessage)
@@ -317,48 +347,57 @@ const requestDeviceFrame = (
   timeout: number,
   signal?: AbortSignal
 ): Promise<DeviceReply> =>
-  sendRequest((id) => {
-    throwIfAborted(signal)
-    const header = new TextEncoder().encode(JSON.stringify({ id, operation, value }))
-    const frame = new Uint8Array(4 + header.byteLength + data.byteLength)
-    new DataView(frame.buffer).setUint32(0, header.byteLength, true)
-    frame.set(header, 4)
-    frame.set(new Uint8Array(data), 4 + header.byteLength)
-    return frame.buffer
-  }, timeout)
+  sendRequest(
+    (id) => {
+      throwIfAborted(signal)
+      const header = new TextEncoder().encode(JSON.stringify({ id, operation, value }))
+      const frame = new Uint8Array(4 + header.byteLength + data.byteLength)
+      new DataView(frame.buffer).setUint32(0, header.byteLength, true)
+      frame.set(header, 4)
+      frame.set(new Uint8Array(data), 4 + header.byteLength)
+      return frame.buffer
+    },
+    timeout,
+    signal
+  )
 
 const sendRequest = async (
   build: (id: number) => string | ArrayBuffer,
-  timeout: number
+  timeout: number,
+  signal?: AbortSignal
 ): Promise<DeviceReply> => {
+  throwIfAborted(signal)
   const port = await waitForPort()
+  throwIfAborted(signal)
   const id = ++requestId
+  const payload = build(id)
+  throwIfAborted(signal)
   return new Promise((resolve, reject) => {
     const cleanup = () => {
       clearTimeout(timer)
-      port.removeEventListener('message', onMessage)
+      signal?.removeEventListener('abort', onAbort)
     }
-    const onMessage = (event: MessageEvent<string>) => {
-      try {
-        const reply = JSON.parse(event.data) as DeviceReply
-        if (reply.id === id && Number.isInteger(reply.status) && typeof reply.value === 'string') {
-          cleanup()
-          resolve(reply)
-        }
-      } catch {
-        // 等待匹配本次调用的有效响应。
+    const onAbort = () => {
+      if (pendingRequests.delete(id)) {
+        cleanup()
+        reject(signal ? getAbortReason(signal) : new DOMException('Aborted', 'AbortError'))
       }
     }
     const timer = window.setTimeout(() => {
-      cleanup()
-      reject(new Error('WEB_REPLY'))
+      if (pendingRequests.delete(id)) {
+        cleanup()
+        reject(new Error('WEB_REPLY'))
+      }
     }, timeout)
-    port.addEventListener('message', onMessage)
+    pendingRequests.set(id, { resolve, reject, cleanup })
+    signal?.addEventListener('abort', onAbort, { once: true })
     try {
-      port.postMessage(build(id))
+      port.postMessage(payload)
     } catch {
-      cleanup()
-      reject(new Error('WEB_PORT'))
+      if (pendingRequests.delete(id)) {
+        cleanup()
+        reject(new Error('WEB_PORT'))
+      }
     }
   })
 }
@@ -666,15 +705,15 @@ const openDeviceLink = (url: URL) => {
 }
 
 export const openCitation = (href: string) => {
-  if (!__HARMONY_APP__) {
-    window.open(href, '_blank', 'noopener,noreferrer')
+  const safeUrl = sanitizeHttpUrl(href)
+  if (!safeUrl) {
     return
   }
-  try {
-    openDeviceLink(new URL(href))
-  } catch {
-    // 无效的来源链接
+  if (!__HARMONY_APP__) {
+    window.open(safeUrl, '_blank', 'noopener,noreferrer')
+    return
   }
+  openDeviceLink(new URL(safeUrl))
 }
 
 export const routeDeviceLinks = () => {

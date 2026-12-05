@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { isModalOpen } from '../components/base/Modal.js'
 import { openSettings } from '../components/settings/settingsDialogState.js'
 import {
   closeMobileSider,
@@ -16,10 +17,12 @@ export const SHORTCUTS = {
   settings: 'Ctrl+,',
 } as const
 
-/** 2in1 上在按钮提示后附带快捷键，例如「开启新对话（Ctrl+N）」。 */
+/** 2in1 上在按钮提示后附带快捷键，中文使用全角括号，英文使用半角括号。 */
 export const useShortcutHint = () => {
   const keyboard = useDeviceFeatures((state) => state.keyboard)
-  return (label: string, shortcut: string) => (keyboard ? `${label}（${shortcut}）` : label)
+  const locale = useSettings((state) => state.locale)
+  return (label: string, shortcut: string) =>
+    keyboard ? (locale.startsWith('zh') ? `${label}（${shortcut}）` : `${label} (${shortcut})`) : label
 }
 
 export const useKeyboardShortcuts = (isMobile: boolean) => {
@@ -29,6 +32,8 @@ export const useKeyboardShortcuts = (isMobile: boolean) => {
     }
     const onKeyDown = (event: KeyboardEvent) => {
       if (
+        event.defaultPrevented ||
+        isModalOpen() ||
         !(event.ctrlKey || event.metaKey) ||
         event.altKey ||
         event.shiftKey ||

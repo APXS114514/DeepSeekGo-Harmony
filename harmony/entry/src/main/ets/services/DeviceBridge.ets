@@ -144,6 +144,7 @@ export class DeviceBridge {
   dispose(): void {
     this.voice.dispose();
     this.speech.dispose();
+    this.shareOut.dispose();
     this.background.setGenerating(false);
   }
 
@@ -197,6 +198,8 @@ export class DeviceBridge {
             this.privacy.set(request.value === 'true').then((status) => {
               this.reply(port, { id: request.id, status: status, value: String(this.privacy.current) });
             });
+          } else if (request.id > 0) {
+            this.reply(port, { id: request.id, status: DeviceStatus.FAILED, value: '' });
           }
           return;
         case 'scan':
@@ -372,7 +375,8 @@ export class DeviceBridge {
         }
         for (const item of section.items) {
           if (typeof item?.key !== 'string' || !item.key || item.key.length > 60 ||
-            typeof item.label !== 'string' || !item.label || item.label.length > 120) {
+            typeof item.label !== 'string' || !item.label || item.label.length > 120 ||
+            (item.description !== undefined && (typeof item.description !== 'string' || item.description.length > 200))) {
             return reply;
           }
         }
@@ -429,6 +433,8 @@ export class DeviceBridge {
       this.voice.stop();
     } else if (request.value === 'cancel') {
       this.voice.cancel();
+    } else if (request.id > 0) {
+      this.reply(port, { id: request.id, status: DeviceStatus.FAILED, value: '' });
     }
   }
 
@@ -450,7 +456,8 @@ export class DeviceBridge {
     if (!Number.isSafeInteger(request?.id) || typeof request.value !== 'string') {
       return;
     }
-    const length = frame.byteLength - 4 - headerLength;
+    const payloadOffset = 4 + headerLength;
+    const length = frame.byteLength - payloadOffset;
     const send = (status: number): void => this.reply(port, { id: request.id, status, value: '' });
     const value = request.value;
     switch (request.operation) {
@@ -458,21 +465,21 @@ export class DeviceBridge {
         if (length > MAX_SAVE_BYTES) {
           send(DeviceStatus.TOO_LARGE);
         } else {
-          this.saver.save(value, frame.slice(4 + headerLength)).then(send);
+          this.saver.save(value, frame, payloadOffset, length).then(send);
         }
         return;
       case 'share-content':
         if (length > 12 * 1024 * 1024) {
           send(DeviceStatus.TOO_LARGE);
         } else {
-          this.shareOut.share(value, frame.slice(4 + headerLength)).then(send);
+          this.shareOut.share(value, frame, payloadOffset, length).then(send);
         }
         return;
       case 'speak-text':
         if (length > 256 * 1024) {
           send(DeviceStatus.TOO_LARGE);
         } else {
-          const text = util.TextDecoder.create('utf-8').decodeToString(new Uint8Array(frame, 4 + headerLength));
+          const text = util.TextDecoder.create('utf-8').decodeToString(new Uint8Array(frame, payloadOffset, length));
           this.speech.start(value, text).then(send);
         }
         return;
@@ -490,6 +497,9 @@ export class DeviceBridge {
   }
 
   private readApiKey(id: number): DeviceReply {
+    if (!canIUse('SystemCapability.Security.Asset')) {
+      return { id, status: DeviceStatus.UNSUPPORTED, value: '' };
+    }
     const query: asset.AssetMap = new Map();
     query.set(asset.Tag.ALIAS, this.alias);
     query.set(asset.Tag.RETURN_TYPE, asset.ReturnType.ALL);
@@ -510,6 +520,9 @@ export class DeviceBridge {
   }
 
   private saveApiKey(value?: string): number {
+    if (!canIUse('SystemCapability.Security.Asset')) {
+      return DeviceStatus.UNSUPPORTED;
+    }
     if (typeof value !== 'string') {
       return asset.ErrorCode.INVALID_ARGUMENT;
     }
@@ -540,7 +553,12 @@ export class DeviceBridge {
   }
 
   private openExternal(address?: string): void {
-    if (typeof address !== 'string' || !/^https?:\/\//i.test(address)) {
+    if (
+      typeof address !== 'string' ||
+      address.length > 4096 ||
+      /[\u0000-\u001f]/.test(address) ||
+      !/^https?:\/\//i.test(address)
+    ) {
       return;
     }
     this.context.startAbility({

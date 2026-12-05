@@ -28,6 +28,8 @@ const syncPageBackground = () => {
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', backgroundColor)
 }
 
+let themeTransitionTimer: number | undefined
+
 /** 同步页面主题、根画布背景和支持 theme-color 的浏览器栏。 */
 const applyTheme = (theme: Theme) => {
   const body = document.body
@@ -45,7 +47,8 @@ const applyTheme = (theme: Theme) => {
   if (document.readyState === 'complete') {
     syncPageBackground()
   }
-  setTimeout(() => {
+  clearTimeout(themeTransitionTimer)
+  themeTransitionTimer = window.setTimeout(() => {
     body.classList.remove('change-theme')
   }, 0)
 }
@@ -65,6 +68,9 @@ const syncAccent = (color: string | null) => {
   const body = document.body
   body.toggleAttribute('data-custom-accent', true)
   body.style.setProperty('--user-accent', color ?? DEFAULT_ACCENT)
+  if (document.readyState === 'complete') {
+    syncPageBackground()
+  }
 }
 
 /** 首屏渲染前同步应用一次，之后随主题设置与系统深浅色变化更新 */

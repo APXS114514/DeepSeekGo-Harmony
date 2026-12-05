@@ -391,6 +391,9 @@ export const computeNiceScale = (
     max += pad
   }
   const range = max - min
+  if (!Number.isFinite(range) || range <= 0) {
+    return { min: 0, max: 1, ticks: [0, 0.5, 1] }
+  }
   const roughStep = range / Math.max(2, tickCount)
   const magnitude = 10 ** Math.floor(Math.log10(roughStep))
   const residual = roughStep / magnitude

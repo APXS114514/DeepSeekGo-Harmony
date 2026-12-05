@@ -1,5 +1,5 @@
 import { useTranslate } from '../../i18n/index.js'
-import { memo, useEffect, useMemo, useReducer, useState } from 'react'
+import { memo, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import Prism from 'prismjs'
 import {
   getHighlightLang,
@@ -35,6 +35,8 @@ const CodeInfoRow = ({
 }) => {
   const t = useTranslate()
   const [copied, setCopied] = useState(false)
+  const timerRef = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(timerRef.current), [])
   const textToCopy = copyContent === undefined ? code : copyContent
   return (
     <div className={styles.container}>
@@ -89,7 +91,8 @@ const CodeInfoRow = ({
               return
             }
             setCopied(true)
-            setTimeout(() => setCopied(false), 1500)
+            window.clearTimeout(timerRef.current)
+            timerRef.current = window.setTimeout(() => setCopied(false), 1500)
           }}
         >
           {copied ? <IconCheckOutline16 /> : <IconCopyOutline16 />}
@@ -120,34 +123,40 @@ export const CodeBlock = memo(function CodeBlock({
     if (!isChart) {
       return undefined
     }
+    if (loading) {
+      return null
+    }
     const spec = parseChartSpec(code)
     return spec ? chartToPlainText(spec, locale) : null
-  }, [code, isChart, locale])
+  }, [code, isChart, loading, locale])
   // 语言包注册在全局 Prism 上，每次渲染直接判断；加载完成后触发一次重渲染
   const rerender = useReducer((n: number) => n + 1, 0)[1]
-  const lang = isChart ? null : getHighlightLang(infostring)
+  const skipHighlight = isChart || (isMermaid && showDiagram)
+  const lang = skipHighlight ? null : getHighlightLang(lowerLang)
   const loaded = lang !== null && isHighlightLoaded(lang)
   useEffect(() => {
     if (lang === null || loaded) {
       return
     }
     let unmounted = false
-    loadHighlight(lang).then(() => {
-      if (!unmounted) {
-        rerender()
-      }
-    })
+    loadHighlight(lang)
+      .then(() => {
+        if (!unmounted) {
+          rerender()
+        }
+      })
+      .catch(() => {})
     return () => {
       unmounted = true
     }
   }, [lang, loaded, rerender])
   const renderedHtml = useMemo(() => {
-    if (isChart) {
+    if (skipHighlight) {
       return ''
     }
     const name = lang !== null && loaded ? lang : 'plaintext'
     return Prism.highlight(code, Prism.languages[name], name)
-  }, [code, isChart, lang, loaded])
+  }, [code, lang, loaded, skipHighlight])
   return (
     <div className="md-code-block">
       <div className="md-code-block-banner">

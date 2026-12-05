@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ApiError, verifyApiKey } from '../../services/api/client.js'
 import { classifyApiError } from '../../services/api/errors.js'
 import { setApiKey, setApiKeyForSession } from '../../services/settings.js'
@@ -11,6 +11,20 @@ export const useApiKeyForm = (onSaved?: () => void) => {
   const [verifying, setVerifying] = useState(false)
   const [saveFailure, setSaveFailure] = useState<string | null>(null)
   const [failure, setFailure] = useState<{ cause: unknown } | null>(null)
+  const submittingRef = useRef(false)
+  const mountedRef = useRef(true)
+  const controllerRef = useRef<AbortController | null>(null)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      controllerRef.current?.abort()
+      controllerRef.current = null
+      submittingRef.current = false
+    }
+  }, [])
+
   const cause = failure?.cause
   const error = saveFailure
     ? t('apiKeySaveFailed', { code: saveFailure })
@@ -35,7 +49,7 @@ export const useApiKeyForm = (onSaved?: () => void) => {
   }
 
   const useTemporarily = () => {
-    if (saveFailure && !verifying) {
+    if (saveFailure && !submittingRef.current) {
       setApiKeyForSession(value.trim())
       setValue('')
       onSaved?.()
@@ -44,15 +58,24 @@ export const useApiKeyForm = (onSaved?: () => void) => {
 
   const submit = async () => {
     const apiKey = value.trim()
-    if (!apiKey || verifying) {
+    if (!apiKey || submittingRef.current) {
       return
     }
+    submittingRef.current = true
+    const controller = new AbortController()
+    controllerRef.current = controller
     setVerifying(true)
     setSaveFailure(null)
     setFailure(null)
     try {
-      await verifyApiKey(apiKey)
+      await verifyApiKey(apiKey, controller.signal)
+      if (!mountedRef.current || controller.signal.aborted) {
+        return
+      }
       const code = await setApiKey(apiKey)
+      if (!mountedRef.current || controller.signal.aborted) {
+        return
+      }
       if (code !== null) {
         setSaveFailure(code)
         return
@@ -60,9 +83,17 @@ export const useApiKeyForm = (onSaved?: () => void) => {
       setValue('')
       onSaved?.()
     } catch (e) {
-      setFailure({ cause: e })
+      if (mountedRef.current && !controller.signal.aborted) {
+        setFailure({ cause: e })
+      }
     } finally {
-      setVerifying(false)
+      if (controllerRef.current === controller) {
+        controllerRef.current = null
+      }
+      submittingRef.current = false
+      if (mountedRef.current) {
+        setVerifying(false)
+      }
     }
   }
 

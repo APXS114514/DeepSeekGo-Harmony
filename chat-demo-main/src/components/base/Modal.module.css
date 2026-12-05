@@ -45,6 +45,7 @@
   padding: var(--app-display-safe-top) var(--app-display-safe-right) 0 var(--app-display-safe-left);
   overflow: hidden;
   backdrop-filter: none;
+  transition-property: none;
   animation: overlay-enter var(--surface-motion) backwards;
 }
 

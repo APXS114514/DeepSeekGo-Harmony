@@ -166,13 +166,21 @@ const pendingFiles = new Map<string, db.StoredFile[]>()
 const deletingSessions = new Set<string>()
 const recallingSessions = new Set<string>()
 const deletionTasks = new Set<Promise<boolean>>()
+const persistTasks = new Set<Promise<unknown>>()
 const streamFlushes = new Map<string, () => void>()
 let accessSequence = 0
 let historyEpoch = 0
 let initTask: Promise<void> | undefined
 const sessionLoads = new Map<string, { promise: Promise<void> }>()
 
-const loadAttachment = async (sessionId: string, id: string) =>
+const trackPersist = <T>(promise: Promise<T>): Promise<T> => {
+  persistTasks.add(promise)
+  return promise.finally(() => persistTasks.delete(promise))
+}
+
+export const waitForDeletions = () => Promise.all(deletionTasks)
+
+export const loadAttachment = async (sessionId: string, id: string) =>
   pendingFiles.get(sessionId)?.find((file) => file.id === id)?.blob ?? db.loadFile(id)
 
 const touchSession = (id: string) => sessionAccess.set(id, ++accessSequence)
@@ -249,33 +257,35 @@ const persist = (sessionId: string) => {
   }
   const epoch = historyEpoch
   const files = pendingFiles.get(sessionId)
-  return db
-    .saveSession(session, files)
-    .then(() => {
-      if (epoch !== historyEpoch || !getSession(sessionId)) {
-        return
-      }
-      if (pendingFiles.get(sessionId) === files) {
-        pendingFiles.delete(sessionId)
-      }
-      if (getSession(sessionId) === session) {
-        unsavedSessions.delete(sessionId)
-        set((state) => ({
-          sessionSaveErrors: Object.fromEntries(
-            Object.entries(state.sessionSaveErrors).filter(([id]) => id !== sessionId)
-          ),
-        }))
-        trimSessionCache()
-      }
-    })
-    .catch((error: unknown) => {
-      db.reportStorageError('save session')(error)
-      if (epoch === historyEpoch && getSession(sessionId)) {
-        set((state) => ({
-          sessionSaveErrors: { ...state.sessionSaveErrors, [sessionId]: true },
-        }))
-      }
-    })
+  return trackPersist(
+    db
+      .saveSession(session, files)
+      .then(() => {
+        if (epoch !== historyEpoch || !getSession(sessionId)) {
+          return
+        }
+        if (pendingFiles.get(sessionId) === files) {
+          pendingFiles.delete(sessionId)
+        }
+        if (getSession(sessionId) === session) {
+          unsavedSessions.delete(sessionId)
+          set((state) => ({
+            sessionSaveErrors: Object.fromEntries(
+              Object.entries(state.sessionSaveErrors).filter(([id]) => id !== sessionId)
+            ),
+          }))
+          trimSessionCache()
+        }
+      })
+      .catch((error: unknown) => {
+        db.reportStorageError('save session')(error)
+        if (epoch === historyEpoch && getSession(sessionId)) {
+          set((state) => ({
+            sessionSaveErrors: { ...state.sessionSaveErrors, [sessionId]: true },
+          }))
+        }
+      })
+  )
 }
 
 export const retrySaveSessions = () => {
@@ -470,6 +480,7 @@ export const updateHistory = async (
       initTask = undefined
       sessionLoads.clear()
       await waitForIdle()
+      await Promise.all(persistTasks)
     } else {
       await initChat()
       if (!get().ready) {
@@ -491,6 +502,7 @@ export const updateHistory = async (
       set((state) => ({ sessions: sortSessions([...state.sessions, ...summaries]) }))
       return summaries.length
     }
+    discardEphemeral(true)
     sessionAccess.clear()
     unsavedSessions.clear()
     pendingFiles.clear()
@@ -519,10 +531,10 @@ export const updateHistory = async (
 }
 
 /** 离开无痕对话后立即丢弃：停止生成，移出内存，释放附件原件和草稿。 */
-const discardEphemeral = () => {
+const discardEphemeral = (includeActive = false) => {
   const { sessionCache, activeId } = get()
   const discarded = Object.values(sessionCache).filter(
-    (session) => session.ephemeral && session.id !== activeId
+    (session) => session.ephemeral && (includeActive || session.id !== activeId)
   )
   if (discarded.length === 0) {
     return
@@ -532,11 +544,13 @@ const discardEphemeral = () => {
     getStreamController(session.id)?.abort()
     sessionAccess.delete(session.id)
     clearDraft(session.id)
-    db.forgetFilesInMemory(
-      session.messages.flatMap((message) =>
-        message.role === 'user' ? message.files.map((file) => file.id) : []
-      )
+    const fileIds = session.messages.flatMap((message) =>
+      message.role === 'user' ? message.files.map((file) => file.id) : []
     )
+    db.forgetFilesInMemory(fileIds)
+    for (const fileId of fileIds) {
+      cancelUpload(fileId)
+    }
   }
   set((state) => ({
     sessionCache: Object.fromEntries(
@@ -669,7 +683,9 @@ export const renameSession = (id: string, title: string) => {
         session.id === id ? { ...session, title } : session
       ),
     }))
-    void db.renameSession(id, title).catch(db.reportStorageError('rename session'))
+    void trackPersist(
+      db.renameSession(id, title).catch(db.reportStorageError('rename session'))
+    )
   }
 }
 
@@ -684,7 +700,7 @@ export const removeSession = (id: string): Promise<boolean> => {
 }
 
 const removeSessionData = async (id: string): Promise<boolean> => {
-  if (get().importingHistory || deletingSessions.has(id)) {
+  if (get().importingHistory || deletingSessions.has(id) || recallingSessions.has(id)) {
     return false
   }
   const epoch = historyEpoch
@@ -796,15 +812,22 @@ export const recallLastTurn = async (
     if (!latest || getVisibleMessages(latest)[questionIndex]?.id !== question.id) {
       return { ok: false }
     }
-    const recalledDraft = makeMessageDraft(
-      question.content,
-      loadedFiles,
-      useSettings.getState().apiKey ?? ''
-    )
+    const apiKey = useSettings.getState().apiKey
+    if (!apiKey && loadedFiles.some(({ metadata }) => !metadata.serverId)) {
+      return { ok: false }
+    }
+    const recalledDraft = makeMessageDraft(question.content, loadedFiles, apiKey ?? '')
     updateSession(sessionId, (session) => ({
       ...removeSubtreeFromParent(session, parentId),
       updatedAt: Date.now(),
     }))
+    if (latest.ephemeral && question.files.length > 0) {
+      const removedIds = question.files.map((file) => file.id)
+      db.forgetFilesInMemory(removedIds)
+      for (const fileId of removedIds) {
+        cancelUpload(fileId)
+      }
+    }
     restoreRecalledDraft(sessionId, recalledDraft)
     persist(sessionId)
     return { ok: true, missingFiles }
@@ -821,7 +844,12 @@ export const forkSessionFromMessage = (
   sessionId: string,
   messageId: string
 ): { id: string; title: string } | null => {
-  if (get().importingHistory || deletingSessions.has(sessionId) || getStreamController(sessionId)) {
+  if (
+    get().importingHistory ||
+    deletingSessions.has(sessionId) ||
+    recallingSessions.has(sessionId) ||
+    getStreamController(sessionId)
+  ) {
     return null
   }
   const source = getSession(sessionId)
@@ -914,7 +942,10 @@ export const sendMessage = (targetSessionId: string | null) => {
   let sessionId = targetSessionId
   if (
     sessionId !== null &&
-    (deletingSessions.has(sessionId) || getStreamController(sessionId) || !getSession(sessionId))
+    (deletingSessions.has(sessionId) ||
+      recallingSessions.has(sessionId) ||
+      getStreamController(sessionId) ||
+      !getSession(sessionId))
   ) {
     return false
   }
@@ -967,7 +998,7 @@ export const sendMessage = (targetSessionId: string | null) => {
 
 /** 重新生成当前路径上的回答：在原问题下新增版本，不覆盖旧回答和后续对话。 */
 export const regenerateReply = (sessionId: string, messageId?: string) => {
-  if (get().importingHistory || deletingSessions.has(sessionId)) {
+  if (get().importingHistory || deletingSessions.has(sessionId) || recallingSessions.has(sessionId)) {
     return
   }
   const session = getSession(sessionId)
@@ -993,7 +1024,7 @@ export const regenerateReply = (sessionId: string, messageId?: string) => {
 
 /** 编辑提问后新增同父版本，保留原文件；旧问题的所有回答与后续对话仍可切回。 */
 export const editMessage = (sessionId: string, messageId: string, content: string): boolean => {
-  if (get().importingHistory || deletingSessions.has(sessionId)) {
+  if (get().importingHistory || deletingSessions.has(sessionId) || recallingSessions.has(sessionId)) {
     return false
   }
   const session = getSession(sessionId)
@@ -1025,7 +1056,7 @@ export const editMessage = (sessionId: string, messageId: string, content: strin
 }
 
 export const selectMessageVersion = (sessionId: string, messageId: string) => {
-  if (get().importingHistory || deletingSessions.has(sessionId)) {
+  if (get().importingHistory || deletingSessions.has(sessionId) || recallingSessions.has(sessionId)) {
     return
   }
   if (getStreamController(sessionId)) {
@@ -1037,7 +1068,7 @@ export const selectMessageVersion = (sessionId: string, messageId: string) => {
 
 /** 继续最后一条未完成的回答：保留原消息与开关，仅将新流的内容追加到原块之后。 */
 export const continueReply = (sessionId: string, messageId: string) => {
-  if (get().importingHistory || deletingSessions.has(sessionId)) {
+  if (get().importingHistory || deletingSessions.has(sessionId) || recallingSessions.has(sessionId)) {
     return
   }
   const session = getSession(sessionId)
@@ -1403,7 +1434,7 @@ const suggestQuestions = (sessionId: string, question: string, reply: AssistantM
     if (
       state.activeId !== sessionId ||
       state.importingHistory ||
-      state.streaming[sessionId] ||
+      Object.hasOwn(state.streaming, sessionId) ||
       (state.sessionCache[sessionId] !== previous.sessionCache[sessionId] && !currentReply())
     ) {
       controller.abort()
@@ -1438,7 +1469,8 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
     model: initial.model ?? FLASH_MODEL,
   }
   const controller = new AbortController()
-  if (!getSession(sessionId)?.title) {
+  const initialSession = getSession(sessionId)
+  if (!initialSession?.title && !initialSession?.ephemeral) {
     titleRequests.add(controller)
   }
   set((state) => ({ streaming: { ...state.streaming, [sessionId]: controller } }))

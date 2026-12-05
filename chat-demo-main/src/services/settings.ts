@@ -236,18 +236,23 @@ export const setTtsVoice = (ttsVoice: ReadAloudVoice) => {
   useSettings.setState({ ttsVoice })
 }
 
+let apiKeyRevision = 0
+
 export const loadDeviceApiKey = async () => {
+  const revision = apiKeyRevision
   const apiKey = await readDeviceApiKey()
-  if (apiKey && !useSettings.getState().apiKey) {
+  if (revision === apiKeyRevision && apiKey && !useSettings.getState().apiKey) {
     useSettings.setState({ apiKey })
   }
 }
 
 export const setApiKeyForSession = (apiKey: string) => {
+  apiKeyRevision++
   useSettings.setState({ apiKey, apiKeyTemporary: true })
 }
 
 export const setApiKey = async (apiKey: string | null): Promise<string | null> => {
+  apiKeyRevision++
   if (__HARMONY_APP__) {
     const error = await saveDeviceApiKey(apiKey)
     if (error !== null) {

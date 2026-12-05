@@ -27,8 +27,13 @@ export default class EntryAbility extends UIAbility {
   }
 
   onDestroy(): void {
+    WindowPrivacy.instance.detach();
     this.backgroundReply?.dispose();
     this.backgroundReply = undefined;
+  }
+
+  onWindowStageDestroy(): void {
+    WindowPrivacy.instance.detach();
   }
 
   /** 系统字体大小变化时通知页面，由页面同步给网页。 */
@@ -43,14 +48,14 @@ export default class EntryAbility extends UIAbility {
   /** 通知点击、桌面快捷方式与系统分享按优先级分发给页面。 */
   private receive(want: Want): void {
     const sessionId = want.parameters?.[OPEN_SESSION_PARAM];
-    if (typeof sessionId === 'string' && sessionId) {
+    if (typeof sessionId === 'string' && sessionId && sessionId.length <= 64 && !/[\u0000-\u001f]/.test(sessionId)) {
       AppStorage.setOrCreate(OPEN_SESSION_KEY, sessionId);
       return;
     }
     if (recordShortcut(want)) {
       return;
     }
-    ShareInbox.receive(want);
+    ShareInbox.receive(want, this.context.abilityInfo.bundleName);
   }
 
   async onWindowStageCreate(windowStage: window.WindowStage): Promise<void> {
@@ -60,7 +65,7 @@ export default class EntryAbility extends UIAbility {
       if (deviceInfo.deviceType === 'phone' || deviceInfo.deviceType === 'tablet') {
         try {
           // 折叠屏的内外屏沿用模块声明中的桌面旋转策略。
-          if (!display.isFoldable()) {
+          if (!(canIUse('SystemCapability.Window.SessionManager') && display.isFoldable())) {
             await mainWindow.setPreferredOrientation(window.Orientation.AUTO_ROTATION_RESTRICTED);
           }
         } catch (error) {

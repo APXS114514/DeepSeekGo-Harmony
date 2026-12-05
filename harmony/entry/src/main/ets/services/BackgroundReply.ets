@@ -110,7 +110,7 @@ export class BackgroundReply {
         },
         wantAgent: agent
       });
-      if (this.foreground) {
+      if (this.foreground || this.foregroundTransitions !== foregroundTransitions) {
         await notificationManager.cancel(id);
       }
     } catch (error) {
@@ -130,10 +130,13 @@ export class BackgroundReply {
       if (!this.foreground) {
         return DeviceStatus.DENIED;
       }
-      if (openSettings && deviceInfo.sdkApiVersion >= 26 &&
-        canIUse('SystemCapability.Notification.NotificationSettings')) {
-        if (deviceInfo.apiAvailable('26.0.0')) {
+      if (openSettings && canIUse('SystemCapability.Notification.NotificationSettings')) {
+        if (deviceInfo.sdkApiVersion >= 26 && deviceInfo.apiAvailable('26.0.0')) {
           await notificationManager.openNotificationSettingsWithResult(this.context);
+          return await notificationManager.isNotificationEnabled() ? DeviceStatus.OK : DeviceStatus.DENIED;
+        }
+        if (deviceInfo.sdkApiVersion >= 13) {
+          await notificationManager.openNotificationSettings(this.context);
           return await notificationManager.isNotificationEnabled() ? DeviceStatus.OK : DeviceStatus.DENIED;
         }
       }

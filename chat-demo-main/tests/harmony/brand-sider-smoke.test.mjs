@@ -29,7 +29,10 @@ for (const path of await readdir(join(assets, 'static'), {
   withFileTypes: true,
 })) {
   if (!path.isFile() || path.name.endsWith('.LICENSE.txt')) continue
-  assert(nativePath.test(join(path.parentPath, path.name).slice(assets.length)), path.name)
+  assert(
+    nativePath.test(join(path.parentPath, path.name).slice(assets.length).replaceAll('\\', '/')),
+    path.name
+  )
 }
 const browser = await chromium.launch({ ...launchOptions, args: ['--no-sandbox'] })
 try {

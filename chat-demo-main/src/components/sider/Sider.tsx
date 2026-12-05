@@ -44,9 +44,18 @@ export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
   const groups = useMemo(() => groupSessions(sessions, now, t), [sessions, now, t])
   const [deleting, setDeleting] = useState<SessionSummary | null>(null)
   const [deletePending, setDeletePending] = useState(false)
+  const promptingRef = useRef(false)
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   const requestDelete = async (session: SessionSummary) => {
-    if (deletePending) {
+    if (deletePending || promptingRef.current) {
       return
     }
     if (
@@ -54,14 +63,23 @@ export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
       useDeviceFeatures.getState().immersiveUi &&
       useSettings.getState().immersiveLight
     ) {
+      promptingRef.current = true
       triggerDeviceHaptic('menu')
-      const result = await confirmDeviceAction({
-        title: t('deleteSessionModalContentTitle'),
-        message: t('deleteSessionWithFilesDescription'),
-        confirm: t('delete'),
-        cancel: t('cancel'),
-        danger: true,
-      })
+      let result: 'confirmed' | 'cancelled' | 'unavailable'
+      try {
+        result = await confirmDeviceAction({
+          title: t('deleteSessionModalContentTitle'),
+          message: t('deleteSessionWithFilesDescription'),
+          confirm: t('delete'),
+          cancel: t('cancel'),
+          danger: true,
+        })
+      } finally {
+        promptingRef.current = false
+      }
+      if (!mountedRef.current) {
+        return
+      }
       if (result === 'confirmed') {
         setDeletePending(true)
         try {
@@ -69,7 +87,9 @@ export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
             showToast({ key: 'sessionDeleteFailed', type: 'error' })
           }
         } finally {
-          setDeletePending(false)
+          if (mountedRef.current) {
+            setDeletePending(false)
+          }
         }
         return
       }
@@ -315,7 +335,7 @@ export const MobileSider = () => {
   useIdleWhenHidden(drawerRef, !open)
   useLayoutEffect(() => {
     const drawer = drawerRef.current
-    if (!__HARMONY_APP__ || !drawer) {
+    if (!drawer) {
       return
     }
     drawer.inert = !open
@@ -335,7 +355,7 @@ export const MobileSider = () => {
         className={styles.drawer}
         role="navigation"
         aria-label={t('historyNavigation')}
-        tabIndex={__HARMONY_APP__ ? -1 : undefined}
+        tabIndex={-1}
         onKeyDown={(event) => {
           if (event.key === 'Escape' && event.currentTarget.contains(event.target as Node)) {
             closeMobileSider()

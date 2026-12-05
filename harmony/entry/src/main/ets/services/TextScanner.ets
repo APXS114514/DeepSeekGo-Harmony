@@ -36,6 +36,12 @@ export class TextScanner {
     if (this.busy || (source !== 'camera' && source !== 'album')) {
       return { status: DeviceStatus.FAILED, text: '' };
     }
+    if (source === 'camera' && !canIUse('SystemCapability.Multimedia.Camera.Core')) {
+      return { status: DeviceStatus.UNSUPPORTED, text: '' };
+    }
+    if (source === 'album' && !canIUse('SystemCapability.FileManagement.PhotoAccessHelper.Core')) {
+      return { status: DeviceStatus.UNSUPPORTED, text: '' };
+    }
     this.busy = true;
     try {
       const uri = source === 'camera' ? await this.takePhoto() : await this.pickPhoto();
@@ -75,15 +81,30 @@ export class TextScanner {
       const info = await source.getImageInfo();
       const scale = Math.min(1, MAX_EDGE / Math.max(info.size.width, info.size.height, 1));
       const options: image.DecodingOptions = {
-        desiredSize: { width: Math.round(info.size.width * scale), height: Math.round(info.size.height * scale) },
+        desiredSize: {
+          width: Math.max(1, Math.round(info.size.width * scale)),
+          height: Math.max(1, Math.round(info.size.height * scale))
+        },
         desiredPixelFormat: image.PixelMapFormat.RGBA_8888
       };
       pixelMap = await source.createPixelMap(options);
       const result = await textRecognition.recognizeText({ pixelMap: pixelMap }, { isDirectionDetectionSupported: true });
       return result.value ?? '';
     } finally {
-      pixelMap?.release();
-      source?.release();
+      if (pixelMap) {
+        try {
+          await pixelMap.release();
+        } catch {
+          hilog.warn(0x0000, 'PocketChat', 'Cannot release scanned pixelMap');
+        }
+      }
+      if (source) {
+        try {
+          await source.release();
+        } catch {
+          hilog.warn(0x0000, 'PocketChat', 'Cannot release scanned image source');
+        }
+      }
       try {
         fileIo.closeSync(file);
       } catch {

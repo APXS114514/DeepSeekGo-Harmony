@@ -15,6 +15,7 @@ import { useReplyNotifications } from './replyNotifications.js'
 import { useTheme } from './theme.js'
 import { useMobileViewport, usePreventPageScroll, useResponsiveLayout } from './viewport.js'
 import { useSurfacePresence } from './useSurfacePresence.js'
+import { useHistoryLocation } from '../services/chat/historySearch.js'
 import {
   bindChatPersistence,
   initChat,
@@ -31,8 +32,8 @@ import { SessionView } from '../components/session/SessionView.js'
 import { MobileHeader } from '../components/session/MobileHeader.js'
 import { Welcome } from '../components/session/Welcome.js'
 import { closeSettings, ensureApiKey } from '../components/settings/settingsDialogState.js'
-import { ShareDialog } from '../components/share/ShareDialog.js'
-import { HistorySearch } from '../components/historySearch/HistorySearch.js'
+import { closeShare, ShareDialog } from '../components/share/ShareDialog.js'
+import { closeHistorySearch, HistorySearch } from '../components/historySearch/HistorySearch.js'
 import { SettingsDialog } from '../components/settings/SettingsDialog.js'
 import { Toast } from '../components/base/Toast.js'
 import { showToast } from '../components/base/toastState.js'
@@ -115,10 +116,13 @@ export const App = () => {
 
   useLayoutEffect(() => {
     const main = mainRef.current
-    if (!__HARMONY_APP__ || !main) {
+    if (!main) {
       return
     }
     main.inert = mobileSiderOpen
+    if (!__HARMONY_APP__) {
+      return
+    }
     if (!isMobile || mobileSiderOpen) {
       setDrawerCoversHeader(mobileSiderOpen)
       return
@@ -152,15 +156,21 @@ export const App = () => {
           openMobileSider()
         } else if (action === 'back') {
           handleBack()
-        } else if (action === 'open-session' && value) {
+        } else if (action === 'open-session') {
+          if (!value) {
+            return
+          }
           // 从回答完成通知回来：等会话列表加载后再打开。
           void initChat().then(() => {
             if (useChatStore.getState().activeId !== value) {
               selectSession(value)
             }
             closeMobileSider()
+            closeHistorySearch()
+            closeShare()
+            closeSettings()
           })
-        } else {
+        } else if (action === 'new-chat') {
           newChat()
         }
       })
@@ -216,6 +226,13 @@ export const App = () => {
   useEffect(() => onUploadNotice(showToast), [])
   useEffect(bindChatPersistence, [])
 
+  // 切换会话或离开目标会话时清理过期的历史搜索跳转目标
+  useEffect(() => {
+    const target = useHistoryLocation.getState().target
+    if (target && target.sessionId !== activeId) {
+      useHistoryLocation.setState({ target: null })
+    }
+  }, [activeId])
   // 搜索结果面板只属于当前会话
   useEffect(closeSearchPanel, [activeId])
   // 切换会话时停止朗读
@@ -233,7 +250,13 @@ export const App = () => {
       const handleQuickShortcut = (action: QuickShortcutAction) => {
         closeMobileSider()
         closeSearchPanel()
-        if (useSettings.getState().apiKey || action === 'scan') {
+        closeHistorySearch()
+        closeShare()
+        const settingsState = useSettings.getState()
+        const canRunWithoutKey =
+          action === 'scan' || (action === 'voice' && settingsState.voiceInputMode === 'local')
+        const closingSettings = Boolean(settingsState.apiKey) || canRunWithoutKey
+        if (closingSettings) {
           closeSettings()
         }
         if (action === 'incognito') {
@@ -243,7 +266,7 @@ export const App = () => {
         }
         setIncognito(false)
         newChat()
-        if (action === 'voice' || action === 'scan') {
+        if (action === 'scan' || (action === 'voice' && closingSettings)) {
           requestComposerAction(action)
         }
       }

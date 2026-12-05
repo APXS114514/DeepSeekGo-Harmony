@@ -77,7 +77,13 @@ export const useScanText = ({
   }, [])
 
   const chooseSource = useCallback(async () => {
-    if (!available || disabledRef.current || busyRef.current || choosingRef.current) {
+    if (
+      !activeRef.current ||
+      !available ||
+      disabledRef.current ||
+      busyRef.current ||
+      choosingRef.current
+    ) {
       return
     }
     if (!nativeMenu) {

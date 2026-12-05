@@ -1,8 +1,11 @@
 import { showToast } from '../components/base/toastState.js'
+import { getAbortReason, throwIfAborted } from '../utils/abort.js'
 import { streamMessage } from './api/client.js'
 import {
   addMemory,
+  getMemoryRevision,
   MAX_MEMORIES,
+  normalizeMemoryText,
   removeMemory,
   replaceMemories,
   updateMemory,
@@ -19,6 +22,7 @@ const MODEL = 'deepseek-flash'
 const MAX_QUESTION = 4000
 const MAX_ANSWER = 1500
 const MAX_ADDS_PER_TURN = 3
+const REMEMBER_TIMEOUT_MS = 30_000
 /** 疑似密钥、密码或证件号的内容一律不记。 */
 const SENSITIVE =
   /sk-[A-Za-z0-9]{12,}|api[_\s-]?key|密码|口令|password|身份证|银行卡|\b\d{15,19}\b/i
@@ -77,7 +81,7 @@ export const parseJsonObject = (text: string): Record<string, unknown> | null =>
 }
 
 const isSafe = (text: unknown): text is string =>
-  typeof text === 'string' && text.trim() !== '' && !SENSITIVE.test(text)
+  typeof text === 'string' && normalizeMemoryText(text) !== '' && !SENSITIVE.test(text)
 
 const listMemories = (texts: string[]) =>
   texts.length > 0 ? texts.map((text, index) => `${index + 1}. ${text}`).join('\n') : '（无）'
@@ -134,27 +138,55 @@ export const rememberFromTurn = (question: string, answer: string) => {
       return
     }
     const snapshot = state.memories.map(({ id, text }) => ({ id, text }))
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), REMEMBER_TIMEOUT_MS)
     try {
       const output = await collectText(
         EXTRACT_PROMPT,
         `已有记忆：\n${listMemories(snapshot.map((memory) => memory.text))}\n\n` +
           `用户：\n${question.slice(0, MAX_QUESTION)}\n\n` +
-          `助手（节选）：\n${answer.slice(0, MAX_ANSWER)}`
+          `助手（节选）：\n${answer.slice(0, MAX_ANSWER)}`,
+        controller.signal
       )
       const result = parseJsonObject(output)
       if (result && applyMemoryChanges(snapshot, result)) {
         showToast({ key: 'memoryUpdated' })
       }
     } catch {
-      // 记忆是附加功能，失败不打扰用户
+      // 记忆是附加功能，失败或超时不打扰用户，也不阻塞后续队列
+    } finally {
+      clearTimeout(timer)
     }
+  })
+}
+
+const waitForQueue = (pending: Promise<void>, signal?: AbortSignal): Promise<void> => {
+  if (!signal) {
+    return pending
+  }
+  if (signal.aborted) {
+    return Promise.reject(getAbortReason(signal))
+  }
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => reject(getAbortReason(signal))
+    signal.addEventListener('abort', onAbort, { once: true })
+    void pending.then(
+      () => {
+        signal.removeEventListener('abort', onAbort)
+        resolve()
+      },
+      (error: unknown) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(error)
+      }
+    )
   })
 }
 
 /** 整理全部记忆：合并重复、去掉过时内容。成功返回整理后的条数，结果无效时抛错。 */
 export const consolidateMemories = (signal?: AbortSignal): Promise<number> => {
-  // 与自动提炼共用队列，整理期间不会有新记忆被覆盖掉。
-  const run = queue.then(() => consolidate(signal))
+  // 与自动提炼共用队列，但等待期间响应调用方中止信号。
+  const run = waitForQueue(queue, signal).then(() => consolidate(signal))
   queue = run.then(
     () => {},
     () => {}
@@ -163,6 +195,8 @@ export const consolidateMemories = (signal?: AbortSignal): Promise<number> => {
 }
 
 const consolidate = async (signal?: AbortSignal): Promise<number> => {
+  throwIfAborted(signal)
+  const revision = getMemoryRevision()
   const { memories } = usePersonalization.getState()
   if (memories.length === 0) {
     return 0
@@ -172,10 +206,14 @@ const consolidate = async (signal?: AbortSignal): Promise<number> => {
     listMemories(memories.map((memory) => memory.text)),
     signal
   )
+  throwIfAborted(signal)
   const list = parseJsonObject(output)?.memories
   const texts = Array.isArray(list) ? list.filter(isSafe) : []
   if (texts.length === 0) {
     throw new Error('EMPTY_RESULT')
+  }
+  if (getMemoryRevision() !== revision) {
+    throw new Error('MEMORIES_CHANGED')
   }
   replaceMemories(texts)
   return usePersonalization.getState().memories.length

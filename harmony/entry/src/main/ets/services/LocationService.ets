@@ -87,6 +87,7 @@ export async function requestApproximateLocation(context: common.UIAbilityContex
 export class LocationService {
   private readonly context: common.UIAbilityContext;
   private foreground: boolean = true;
+  private pendingLocate: Promise<LocationReply> | null = null;
 
   constructor(context: common.UIAbilityContext) {
     this.context = context;
@@ -102,6 +103,21 @@ export class LocationService {
   }
 
   async locate(locale: string, openSettings: boolean): Promise<LocationReply> {
+    if (this.pendingLocate) {
+      return await this.pendingLocate;
+    }
+    const task = this.runLocate(locale, openSettings);
+    this.pendingLocate = task;
+    try {
+      return await task;
+    } finally {
+      if (this.pendingLocate === task) {
+        this.pendingLocate = null;
+      }
+    }
+  }
+
+  private async runLocate(locale: string, openSettings: boolean): Promise<LocationReply> {
     if (!canIUse('SystemCapability.Location.Location.Core') ||
       !canIUse('SystemCapability.Location.Location.Geocoder')) {
       return { status: DeviceStatus.UNSUPPORTED, value: '' };

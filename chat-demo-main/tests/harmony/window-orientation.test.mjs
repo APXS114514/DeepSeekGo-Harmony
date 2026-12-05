@@ -48,6 +48,7 @@ const startWindow = async (deviceType, isFoldable) => {
       context = { config: {} }
     },
     deviceInfo: { deviceType },
+    canIUse: () => true,
     display: { isFoldable },
     window: { Orientation: { AUTO_ROTATION_RESTRICTED: 'auto_rotation_restricted' } },
     WindowPrivacy: { instance: { attach: async () => {} } },

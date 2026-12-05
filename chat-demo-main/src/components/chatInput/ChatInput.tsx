@@ -92,11 +92,12 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
     () => (session ? getHistoryContext(getVisibleMessages(session)) : EMPTY_CONTEXT),
     [session]
   )
+  const incognito = useChatStore((state) => state.incognito)
   const locale = useSettings((state) => state.locale)
   const proactiveCharts = useSettings((state) => state.proactiveCharts)
   const system = usePersonalization(() =>
     buildSystemPrompt(CHAT_SYSTEM_PROMPT, {
-      memory: session?.ephemeral ? false : (session?.memorySnapshot ?? true),
+      memory: session ? (session.ephemeral ? false : (session.memorySnapshot ?? true)) : !incognito,
       extra: proactiveCharts ? getProactiveChartSystemPrompt(locale) : undefined,
     })
   )
@@ -223,6 +224,10 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
   })
   const chooseScanSource = scan.chooseSource
 
+  const scanFrameRef = useRef(0)
+
+  useEffect(() => () => cancelAnimationFrame(scanFrameRef.current), [])
+
   useEffect(() => {
     if (!__HARMONY_APP__ || !pendingAction || !featuresReady || importingHistory) {
       return
@@ -239,7 +244,11 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
       }
     } else if (pendingAction === 'scan') {
       if (scanSupported) {
-        requestAnimationFrame(() => void chooseScanSource())
+        cancelAnimationFrame(scanFrameRef.current)
+        scanFrameRef.current = requestAnimationFrame(() => {
+          scanFrameRef.current = 0
+          void chooseScanSource()
+        })
       } else {
         showToast({ key: 'shortcutScanUnavailable' })
       }
@@ -285,17 +294,22 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
     voice.status === 'idle' &&
     draftReady
 
+  const carryingRef = useRef(false)
   const carryDraft = async () => {
-    if (sessionId === null || carrying) {
+    if (sessionId === null || carryingRef.current) {
       return
     }
+    carryingRef.current = true
     setCarrying(true)
     try {
       if (!(await carryDraftToNewChat(sessionId))) {
         showToast({ key: 'contextCarryFailed' })
       }
     } finally {
-      setCarrying(false)
+      carryingRef.current = false
+      if (activeRef.current) {
+        setCarrying(false)
+      }
     }
   }
 

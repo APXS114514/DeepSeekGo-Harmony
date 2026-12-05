@@ -7,9 +7,14 @@ import { Button } from '../base/Button.js'
 import { Modal } from '../base/Modal.js'
 import styles from './ShareDialog.module.css'
 
-const useShare = create<{ content: ShareContent | null }>(() => ({ content: null }))
-export const openShare = (content: ShareContent) => useShare.setState({ content })
-const closeShare = () => useShare.setState({ content: null })
+let shareSerial = 0
+const useShare = create<{ content: ShareContent | null; serial: number }>(() => ({
+  content: null,
+  serial: 0,
+}))
+export const openShare = (content: ShareContent) =>
+  useShare.setState({ content, serial: ++shareSerial })
+export const closeShare = () => useShare.setState({ content: null })
 
 const SharePreview = ({ content }: { content: ShareContent }) => {
   const t = useTranslate()
@@ -19,6 +24,7 @@ const SharePreview = ({ content }: { content: ShareContent }) => {
     null
   )
   const active = useRef(true)
+  const sending = useRef(false)
   useEffect(() => {
     active.current = true
     return () => {
@@ -27,12 +33,19 @@ const SharePreview = ({ content }: { content: ShareContent }) => {
   }, [])
 
   const send = async () => {
+    if (sending.current) {
+      return
+    }
+    sending.current = true
     setBusy(true)
     setError(null)
     try {
       let data: ArrayBuffer
       if (format === 'image') {
         const image = await renderShareImage(content.text)
+        if (!active.current) {
+          return
+        }
         if (!image) {
           setError('shareImageTooLong')
           return
@@ -45,15 +58,23 @@ const SharePreview = ({ content }: { content: ShareContent }) => {
         return
       }
       const status = await shareDeviceContent(format, data)
+      if (!active.current) {
+        return
+      }
       if (status === DeviceStatus.ok) {
         closeShare()
       } else if (status !== DeviceStatus.cancelled) {
         setError(status === DeviceStatus.tooLarge ? 'shareTooLarge' : 'shareFailed')
       }
     } catch {
-      setError('shareFailed')
+      if (active.current) {
+        setError('shareFailed')
+      }
     } finally {
-      setBusy(false)
+      sending.current = false
+      if (active.current) {
+        setBusy(false)
+      }
     }
   }
 
@@ -102,5 +123,6 @@ const SharePreview = ({ content }: { content: ShareContent }) => {
 
 export const ShareDialog = () => {
   const content = useShare((state) => state.content)
-  return content ? <SharePreview content={content} /> : null
+  const serial = useShare((state) => state.serial)
+  return content ? <SharePreview key={serial} content={content} /> : null
 }

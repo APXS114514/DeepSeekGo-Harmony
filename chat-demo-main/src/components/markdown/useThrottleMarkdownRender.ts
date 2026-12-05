@@ -15,7 +15,11 @@ export const useThrottleMarkdownRender = (content: string, enable: boolean) => {
   // 首次渲染从挂载时开始计时
   const startRef = useRef(performance.now())
   const updatableAtRef = useRef(0)
+  const previousEnableRef = useRef(enable)
   const [output, setOutput] = useState(content)
+  // 从关闭切回开启（如继续生成）时，立即同步到当前文本避免闪现上一轮旧值。
+  const effectiveOutput = enable && !previousEnableRef.current ? content : output
+  previousEnableRef.current = enable
 
   useEffect(() => {
     const now = performance.now()
@@ -25,6 +29,7 @@ export const useThrottleMarkdownRender = (content: string, enable: boolean) => {
 
   useEffect(() => {
     if (!enable) {
+      setOutput(content)
       return
     }
     const update = () => {
@@ -40,5 +45,5 @@ export const useThrottleMarkdownRender = (content: string, enable: boolean) => {
     return () => clearTimeout(timer)
   }, [content, enable])
 
-  return enable ? output : content
+  return enable ? effectiveOutput : content
 }

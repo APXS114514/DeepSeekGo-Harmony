@@ -50,6 +50,8 @@ export const Menu = ({
   const [nativeOpening, setNativeOpening] = useState(false)
   const nativeOpeningRef = useRef(false)
   const mountedRef = useRef(true)
+  const optionsRef = useRef(options)
+  optionsRef.current = options
   const openNativeRef = useRef<() => void>(() => {})
   const onOpenChangeRef = useRef(onOpenChange)
   onOpenChangeRef.current = onOpenChange
@@ -94,7 +96,7 @@ export const Menu = ({
       if (selected === 'unavailable') {
         setEntry('first')
       } else if (selected !== 'cancelled') {
-        options.find((option) => option.key === selected)?.onSelect()
+        optionsRef.current.find((option) => option.key === selected)?.onSelect()
       }
     })
   }
@@ -141,6 +143,7 @@ export const Menu = ({
     const trigger = event.target
     if (
       open ||
+      nativeOpening ||
       !(trigger instanceof HTMLButtonElement) ||
       trigger.getAttribute('aria-haspopup') !== 'menu' ||
       trigger.getAttribute('aria-busy') === 'true' ||

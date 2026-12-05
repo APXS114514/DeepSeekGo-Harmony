@@ -11,6 +11,9 @@ const MAX_TEXT = 100000;
 /** 单个文件和整批文件的上限，超出部分只计数并提示，不读入内存。 */
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
 const MAX_TOTAL_BYTES = 40 * 1024 * 1024;
+const READ_CHUNK_BYTES = 256 * 1024;
+const MAX_PENDING_PAYLOADS = 16;
+const AUTHORITY_PATTERN = /^[a-zA-Z0-9._-]+$/;
 
 export interface SharedItem {
   kind: string;
@@ -33,13 +36,16 @@ export class ShareInbox {
   private static pending: SharePayload[] = [];
   private static listener: (() => void) | null = null;
 
-  static receive(want: Want): void {
-    if (want.action !== SEND_DATA) {
+  static receive(want: Want, bundleName: string = ''): void {
+    if (want.action !== SEND_DATA || !canIUse('SystemCapability.Collaboration.SystemShare')) {
       return;
     }
-    systemShare.getSharedData(want).then((data) => {
-      const payload = ShareInbox.read(data.getRecords());
+    systemShare.getSharedData(want).then(async (data) => {
+      const payload = await ShareInbox.read(data.getRecords(), bundleName);
       if (payload.items.length > 0 || payload.skipped > 0) {
+        if (ShareInbox.pending.length >= MAX_PENDING_PAYLOADS) {
+          ShareInbox.pending.shift();
+        }
         ShareInbox.pending.push(payload);
         ShareInbox.listener?.();
       }
@@ -67,9 +73,40 @@ export class ShareInbox {
     return payloads;
   }
 
-  private static read(records: systemShare.SharedRecord[]): SharePayload {
+  /** 只接受带合法外部 authority 的 file:// URI，禁止原始沙箱路径、自身包名和路径穿越。 */
+  private static isAllowedUri(uri: string, bundleName: string): boolean {
+    if (!uri.startsWith('file://') || /[\u0000-\u001f\\]/.test(uri)) {
+      return false;
+    }
+    const rest = uri.slice('file://'.length);
+    const slash = rest.indexOf('/');
+    if (slash <= 0) {
+      return false;
+    }
+    const authority = rest.slice(0, slash);
+    if (!AUTHORITY_PATTERN.test(authority)) {
+      return false;
+    }
+    if (bundleName && authority.toLowerCase() === bundleName.toLowerCase()) {
+      return false;
+    }
+    const rawPath = rest.slice(slash).split(/[?#]/)[0];
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(rawPath);
+    } catch {
+      return false;
+    }
+    if (!decoded || /[\u0000-\u001f\\]/.test(decoded)) {
+      return false;
+    }
+    return !decoded.split('/').some((segment) => segment === '..');
+  }
+
+  private static async read(records: systemShare.SharedRecord[], bundleName: string): Promise<SharePayload> {
     const payload: SharePayload = { type: 'share', items: [], skipped: 0 };
     let total = 0;
+    const base64 = new util.Base64Helper();
     for (const record of records) {
       if (payload.items.length >= MAX_ITEMS) {
         payload.skipped++;
@@ -81,25 +118,29 @@ export class ShareInbox {
         continue;
       }
       const uri = record.uri ?? '';
-      if (!uri) {
+      if (!uri || !ShareInbox.isAllowedUri(uri, bundleName)) {
         payload.skipped++;
         continue;
       }
       try {
-        const file = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
+        const file = await fileIo.open(uri, fileIo.OpenMode.READ_ONLY);
         try {
-          const size = fileIo.statSync(file.fd).size;
-          if (size <= 0 || size > MAX_FILE_BYTES || total + size > MAX_TOTAL_BYTES) {
+          const stat = await fileIo.stat(file.fd);
+          const size = stat.size;
+          if (!stat.isFile() || size <= 0 || size > MAX_FILE_BYTES || total + size > MAX_TOTAL_BYTES) {
             payload.skipped++;
             continue;
           }
-          const buffer = new ArrayBuffer(size);
+          const buffer = new Uint8Array(size);
+          const chunk = new ArrayBuffer(Math.min(READ_CHUNK_BYTES, size));
           let offset = 0;
           while (offset < size) {
-            const read = fileIo.readSync(file.fd, buffer, { offset: offset, length: size - offset });
+            const length = Math.min(chunk.byteLength, size - offset);
+            const read = await fileIo.read(file.fd, chunk, { offset: offset, length: length });
             if (read <= 0) {
               break;
             }
+            buffer.set(new Uint8Array(chunk, 0, read), offset);
             offset += read;
           }
           if (offset !== size) {
@@ -111,10 +152,14 @@ export class ShareInbox {
             kind: 'file',
             text: '',
             name: ShareInbox.fileName(uri, record.title),
-            data: new util.Base64Helper().encodeToStringSync(new Uint8Array(buffer))
+            data: await base64.encodeToString(buffer)
           });
         } finally {
-          fileIo.closeSync(file);
+          try {
+            await fileIo.close(file);
+          } catch {
+            // 忽略关闭异常。
+          }
         }
       } catch (error) {
         hilog.warn(0x0000, 'PocketChat', 'Cannot read shared file: %{public}d', (error as BusinessError).code);

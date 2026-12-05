@@ -57,15 +57,20 @@ export const ApiBalance = ({
       return
     }
     const update = () => setNow(Date.now())
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        update()
+      }
+    }
     const boundary = next?.at ?? now + 60_000
     const timer = window.setTimeout(
       update,
       Math.max(100, Math.min(60_000, boundary - Date.now() + 30))
     )
-    document.addEventListener('visibilitychange', update)
+    document.addEventListener('visibilitychange', onVisibilityChange)
     return () => {
       window.clearTimeout(timer)
-      document.removeEventListener('visibilitychange', update)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
     }
   }, [active, next?.at, now])
 

@@ -43,7 +43,7 @@ export const useBranchGroupState = create<{ collapsed: Record<string, true> }>((
 
 export const toggleBranchGroup = (groupId: string) => {
   useBranchGroupState.setState((state) => {
-    const next: Record<string, true> = state.collapsed[groupId]
+    const next: Record<string, true> = Object.hasOwn(state.collapsed, groupId)
       ? Object.fromEntries(Object.entries(state.collapsed).filter(([id]) => id !== groupId))
       : { ...state.collapsed, [groupId]: true }
     writeCollapsedGroups(next)
@@ -52,7 +52,7 @@ export const toggleBranchGroup = (groupId: string) => {
 }
 
 export const expandBranchGroup = (groupId: string) => {
-  if (!useBranchGroupState.getState().collapsed[groupId]) {
+  if (!Object.hasOwn(useBranchGroupState.getState().collapsed, groupId)) {
     return
   }
   useBranchGroupState.setState((state) => {

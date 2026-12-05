@@ -1,3 +1,4 @@
+import { sanitizeHttpUrl } from '../../utils/url.js'
 import type {
   ContentBlockDelta,
   MessageStreamEvent,
@@ -9,6 +10,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
 
 const isString = (value: unknown): value is string => typeof value === 'string'
+const isWebUrl = (value: unknown): value is string => sanitizeHttpUrl(value) !== undefined
 const isOptionalString = (value: unknown) => value === undefined || isString(value)
 const isNullableString = (value: unknown) => value == null || isString(value)
 const isIndex = (value: unknown) => Number.isSafeInteger(value) && (value as number) >= 0
@@ -16,7 +18,7 @@ const isIndex = (value: unknown) => Number.isSafeInteger(value) && (value as num
 const isCitation = (value: unknown): value is TextCitation =>
   isRecord(value) &&
   value.type === 'web_search_result_location' &&
-  isString(value.url) &&
+  isWebUrl(value.url) &&
   isNullableString(value.title)
 
 /** 只检查消费内容所需的字段，签名及服务端附带的信息保持原样。 */
@@ -67,12 +69,12 @@ const readBlock = (value: unknown): OutputBlockStart | null => {
           break
         case 'open_page':
         case 'read_link':
-          if (!isString(input.url)) {
+          if (!isWebUrl(input.url)) {
             return null
           }
           break
         case 'find_in_page':
-          if (!isString(input.url) || !isString(input.pattern)) {
+          if (!isWebUrl(input.url) || !isString(input.pattern)) {
             return null
           }
           break
@@ -93,23 +95,30 @@ const readBlock = (value: unknown): OutputBlockStart | null => {
       }
       return {
         ...value,
-        content: value.content.filter((item) => {
-          if (!isRecord(item)) {
-            return false
-          }
-          if (item.type === 'web_search_tool_result_error') {
-            return isString(item.error_code)
-          }
-          return (
-            item.type === 'web_search_result' &&
-            isString(item.url) &&
-            isString(item.title) &&
-            isNullableString(item.snippet) &&
-            isNullableString(item.site_name) &&
-            isNullableString(item.site_icon) &&
-            isNullableString(item.page_age)
-          )
-        }),
+        content: value.content
+          .filter((item) => {
+            if (!isRecord(item)) {
+              return false
+            }
+            if (item.type === 'web_search_tool_result_error') {
+              return isString(item.error_code)
+            }
+            return (
+              item.type === 'web_search_result' &&
+              isWebUrl(item.url) &&
+              isString(item.title) &&
+              isNullableString(item.snippet) &&
+              isNullableString(item.site_name) &&
+              isNullableString(item.site_icon) &&
+              isNullableString(item.page_age)
+            )
+          })
+          .map((item) => {
+            if (isRecord(item) && item.type === 'web_search_result' && item.site_icon != null) {
+              return { ...item, site_icon: sanitizeHttpUrl(item.site_icon) ?? null }
+            }
+            return item
+          }),
       } as OutputBlockStart
     case 'web_fetch_tool_result': {
       const content = value.content
@@ -126,7 +135,7 @@ const readBlock = (value: unknown): OutputBlockStart | null => {
         }
       } else if (
         content.type !== 'web_fetch_result' ||
-        !isString(content.url) ||
+        !isWebUrl(content.url) ||
         !isRecord(content.content) ||
         !isNullableString(content.content.title) ||
         !isNullableString(content.published_at)

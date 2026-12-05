@@ -4,6 +4,11 @@ const READ_CHUNK_BYTES = 256 * 1024
 const READ_WINDOW_BYTES = 512 * 1024
 // 控制每轮同步解压的工作量；输出交给调用方保存后才继续读取。
 const INFLATE_CHUNK_BYTES = 8 * 1024
+/** 防止恶意压缩包（ZIP Bomb）耗尽内存或阻塞主线程。 */
+const MAX_ENTRY_BYTES = 100 * 1024 * 1024
+const MAX_TOTAL_UNCOMPRESSED_BYTES = 2 * 1024 * 1024 * 1024
+const RATIO_CHECK_MIN_BYTES = 4 * 1024 * 1024
+const MAX_COMPRESSION_RATIO = 100
 
 /** ZIP 结构损坏或使用了不支持的特性 */
 export class ArchiveError extends Error {
@@ -135,6 +140,7 @@ const readDirectory = async (sizeInBytes: number, readBytes: ReadBytes): Promise
   const entries: Entry[] = []
   const paths = new Set<string>()
   let cursor = 0
+  let totalUncompressed = 0
   for (let index = 0; index < count; index++) {
     if (cursor + 46 > size) {
       invalid()
@@ -151,12 +157,18 @@ const readDirectory = async (sizeInBytes: number, readBytes: ReadBytes): Promise
     const extraLength = view.getUint16(30, true)
     const next = cursor + 46 + nameLength + extraLength + view.getUint16(32, true)
     const entryOffset = view.getUint32(42, true)
-    // 只允许 deflate 选项、data descriptor 与 UTF-8 标志。
+    totalUncompressed += entrySize
+    // 只允许 deflate 选项、data descriptor 与 UTF-8 标志，并限制解压体积与压缩比。
     if (
       flags & ~0x80e ||
       (method !== 0 && method !== 8) ||
       compressedSize === 0xffffffff ||
       entrySize === 0xffffffff ||
+      entrySize > MAX_ENTRY_BYTES ||
+      totalUncompressed > MAX_TOTAL_UNCOMPRESSED_BYTES ||
+      (method === 8 &&
+        entrySize > RATIO_CHECK_MIN_BYTES &&
+        entrySize > Math.max(compressedSize, 1) * MAX_COMPRESSION_RATIO) ||
       (method === 0 && compressedSize !== entrySize) ||
       entryOffset >= offset ||
       view.getUint16(34, true) !== 0 ||

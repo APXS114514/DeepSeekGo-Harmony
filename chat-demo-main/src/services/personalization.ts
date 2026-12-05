@@ -144,6 +144,9 @@ const initial = (): Personalization => {
 
 export const usePersonalization = create<Personalization>(initial)
 
+let memoryRevision = 0
+export const getMemoryRevision = () => memoryRevision
+
 const saveInstructions = () => {
   const { aboutUser, responseStyle, instructionsEnabled } = usePersonalization.getState()
   writeJson(KEYS.instructions, { aboutUser, responseStyle, enabled: instructionsEnabled })
@@ -237,6 +240,7 @@ export const addMemory = (value: string, source: MemorySource = 'manual'): boole
     return false
   }
   const now = Date.now()
+  memoryRevision++
   usePersonalization.setState({
     memories: [...memories, { id: createId(), text, source, createdAt: now, updatedAt: now }].slice(
       -MAX_MEMORIES
@@ -252,6 +256,7 @@ export const updateMemory = (id: string, value: string) => {
     removeMemory(id)
     return
   }
+  memoryRevision++
   usePersonalization.setState((state) => ({
     memories: state.memories.map((memory) =>
       memory.id === id && memory.text !== text ? { ...memory, text, updatedAt: Date.now() } : memory
@@ -261,6 +266,7 @@ export const updateMemory = (id: string, value: string) => {
 }
 
 export const removeMemory = (id: string) => {
+  memoryRevision++
   usePersonalization.setState((state) => ({
     memories: state.memories.filter((memory) => memory.id !== id),
   }))
@@ -268,6 +274,7 @@ export const removeMemory = (id: string) => {
 }
 
 export const clearMemories = () => {
+  memoryRevision++
   usePersonalization.setState({ memories: [] })
   saveMemory()
 }
@@ -289,6 +296,7 @@ export const replaceMemories = (texts: string[]) => {
       byText.get(text) ?? { id: createId(), text, source: 'auto', createdAt: now, updatedAt: now }
     )
   }
+  memoryRevision++
   usePersonalization.setState({ memories: next.slice(-MAX_MEMORIES) })
   saveMemory()
 }

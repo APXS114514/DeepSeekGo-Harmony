@@ -148,6 +148,7 @@ export const useMobileViewport = (enabled: boolean) => {
     let previousHeight = restingHeight
     let previousTop = viewport?.offsetTop ?? 0
     let previousWidth = window.innerWidth
+    let previousLayoutHeight = window.innerHeight
     let keyboardOpen = false
     let previousScale = 1
     let animationFrame = 0
@@ -216,10 +217,12 @@ export const useMobileViewport = (enabled: boolean) => {
         const layoutHeight = window.innerHeight
         const left = viewport?.offsetLeft ?? 0
         const visualWidth = viewport?.width ?? width
-        const windowResized = width !== previousWidth
+        const windowResized = width !== previousWidth || layoutHeight !== previousLayoutHeight
         const resized = windowResized || scale !== previousScale
         const wasOpen = keyboardOpen
-        if (windowResized || (!focused && !wasOpen) || visualHeight > restingHeight) {
+        if (windowResized) {
+          restingHeight = Math.max(layoutHeight, visualHeight)
+        } else if ((!focused && !wasOpen) || visualHeight > restingHeight) {
           restingHeight = visualHeight
         }
         keyboardOpen =
@@ -245,6 +248,7 @@ export const useMobileViewport = (enabled: boolean) => {
         previousHeight = visualHeight
         previousTop = top
         previousWidth = width
+        previousLayoutHeight = layoutHeight
         previousScale = scale
         // 失焦时键盘可能尚未收起，继续跟随真实的可视视口。
         write('--app-viewport-bottom', `${layoutHeight - height - top}px`)
@@ -284,6 +288,16 @@ export const useMobileViewport = (enabled: boolean) => {
       }
       scheduleFrame()
     }
+    const onWindowResize = () => {
+      if (
+        __HARMONY_APP__ &&
+        motionEnd &&
+        (window.innerWidth !== previousWidth || window.innerHeight !== previousLayoutHeight)
+      ) {
+        stopMotion()
+      }
+      schedule()
+    }
     const onFocusIn = () => {
       if (document.activeElement?.matches(inputSelector)) {
         schedule()
@@ -293,7 +307,7 @@ export const useMobileViewport = (enabled: boolean) => {
     update()
     viewport?.addEventListener('resize', schedule)
     viewport?.addEventListener('scroll', schedule)
-    window.addEventListener('resize', schedule)
+    window.addEventListener('resize', onWindowResize)
     window.addEventListener('pocket-chat-fold', schedule)
     document.addEventListener('focusin', onFocusIn)
     // 等点击和焦点切换完成，避免按钮移动、或切换输入框时短暂恢复全高。
@@ -302,7 +316,7 @@ export const useMobileViewport = (enabled: boolean) => {
       cancelAnimationFrame(animationFrame)
       viewport?.removeEventListener('resize', schedule)
       viewport?.removeEventListener('scroll', schedule)
-      window.removeEventListener('resize', schedule)
+      window.removeEventListener('resize', onWindowResize)
       window.removeEventListener('pocket-chat-fold', schedule)
       document.removeEventListener('focusin', onFocusIn)
       document.removeEventListener('focusout', scheduleFrame)

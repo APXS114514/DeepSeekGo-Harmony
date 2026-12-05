@@ -104,6 +104,8 @@ export const verifyApiKey = async (apiKey: string, signal?: AbortSignal): Promis
   await request(`${API_ORIGIN}/models`, {
     method: 'GET',
     headers: { Authorization: `Bearer ${apiKey}` },
+    cache: 'no-store',
+    redirect: 'error',
     signal,
   })
 }
@@ -142,7 +144,12 @@ export const getUserBalance = async (apiKey: string, signal: AbortSignal): Promi
     redirect: 'error',
     signal,
   })
-  const value = (await response.json()) as Partial<UserBalance> | null
+  let value: Partial<UserBalance> | null
+  try {
+    value = (await response.json()) as Partial<UserBalance> | null
+  } catch {
+    throw new ApiError('protocol', '')
+  }
   if (
     typeof value?.is_available !== 'boolean' ||
     !Array.isArray(value.balance_infos) ||
@@ -172,9 +179,20 @@ export const uploadFile = async (
     method: 'POST',
     headers: anthropicHeaders(apiKey, true),
     body: form,
+    cache: 'no-store',
+    redirect: 'error',
     signal,
   })
-  return (await response.json()) as FileObject
+  let body: Partial<FileObject> | null
+  try {
+    body = (await response.json()) as Partial<FileObject> | null
+  } catch {
+    throw new ApiError('protocol', '')
+  }
+  if (!body || typeof body.id !== 'string' || !body.id) {
+    throw new ApiError('protocol', '')
+  }
+  return body as FileObject
 }
 
 /** DELETE /anthropic/v1/files/{file_id} */
@@ -182,6 +200,8 @@ export const deleteFile = async (apiKey: string, fileId: string): Promise<void> 
   await request(`${ANTHROPIC_BASE_URL}/files/${encodeURIComponent(fileId)}`, {
     method: 'DELETE',
     headers: anthropicHeaders(apiKey, true),
+    cache: 'no-store',
+    redirect: 'error',
   })
 }
 
@@ -209,9 +229,11 @@ export async function* streamMessage(
       Accept: 'text/event-stream',
     },
     body: JSON.stringify({ ...body, stream: true }),
+    cache: 'no-store',
+    redirect: 'error',
     signal,
   })
-  const contentType = response.headers.get('Content-Type') ?? ''
+  const contentType = (response.headers.get('Content-Type') ?? '').toLowerCase()
   if (!response.body || !contentType.includes('text/event-stream')) {
     throw await readErrorResponse(response, 'protocol', '')
   }

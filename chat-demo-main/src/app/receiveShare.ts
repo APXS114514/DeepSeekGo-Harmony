@@ -1,8 +1,11 @@
 import { showToast } from '../components/base/toastState.js'
-import { ensureApiKey } from '../components/settings/settingsDialogState.js'
+import { closeHistorySearch } from '../components/historySearch/HistorySearch.js'
+import { closeSearchPanel } from '../components/search/searchPanelState.js'
+import { closeSettings, ensureApiKey } from '../components/settings/settingsDialogState.js'
+import { closeShare } from '../components/share/ShareDialog.js'
 import { closeMobileSider } from '../components/sider/mobileSiderState.js'
 import { addDraftFiles, getDraft, setDraftText } from '../services/chat/drafts.js'
-import { newChat, useChatStore } from '../services/chat/store.js'
+import { newChat, setIncognito, useChatStore } from '../services/chat/store.js'
 import type { SharedContent } from '../services/harmony.js'
 import { useSettings } from '../services/settings.js'
 
@@ -28,8 +31,12 @@ export const receiveSharedContent = ({ items, skipped }: SharedContent) => {
     showToast({ key: 'harmonyShareBusy' })
     return
   }
+  setIncognito(false)
   newChat()
   closeMobileSider()
+  closeSearchPanel()
+  closeHistorySearch()
+  closeShare()
 
   const text = items
     .flatMap((item) => (item.kind === 'text' ? [item.text.trim()] : []))
@@ -52,16 +59,23 @@ export const receiveSharedContent = ({ items, skipped }: SharedContent) => {
       }
     }
   }
-  if (files.length > 0 && ensureApiKey()) {
-    const error = addDraftFiles(null, files, useSettings.getState().apiKey ?? '')
-    if (error) {
-      showToast(error)
-      return
+  let addedFiles = false
+  if (files.length > 0) {
+    if (ensureApiKey()) {
+      closeSettings()
+      const error = addDraftFiles(null, files, useSettings.getState().apiKey ?? '')
+      if (error) {
+        showToast(error)
+        return
+      }
+      addedFiles = true
     }
+  } else if (useSettings.getState().apiKey) {
+    closeSettings()
   }
   if (failed > 0) {
     showToast({ key: 'harmonyShareSkipped', params: { count: failed } })
-  } else if (text || files.length > 0) {
+  } else if (text || addedFiles) {
     showToast({ key: 'harmonyShareReceived' })
   }
 }

@@ -51,7 +51,7 @@ export async function readWindowInsets(mainWindow: window.Window, ui: UIContext)
   includeAvoidArea(insets, systemBars, frame);
   includeAvoidArea(insets, navigation, frame);
   includeAvoidArea(insets, physicalCutout, frame);
-  hilog.info(0x0000, 'PocketChat', 'Window %{public}dx%{public}d avoid system=%{public}s nav=%{public}s ' +
+  hilog.debug(0x0000, 'PocketChat', 'Window %{public}dx%{public}d avoid system=%{public}s nav=%{public}s ' +
     'cutout=%{public}s -> %{public}s', frame.width, frame.height, describeArea(system),
     describeArea(navigation), describeArea(cutout), JSON.stringify(insets));
   return {

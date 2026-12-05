@@ -1,26 +1,65 @@
 import clsx from 'clsx'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslate } from '../../i18n/index.js'
-import { useUploads } from '../../services/attachments.js'
+import { getFileExt, useUploads } from '../../services/attachments.js'
 import { loadFile } from '../../services/chat/db.js'
 import type { FileAttachment } from '../../services/chat/types.js'
+import { saveDeviceFile, useDeviceFeatures } from '../../services/harmony.js'
 import { IconPhotoErrorFill20, IconRefreshOutline16 } from '../base/icons.js'
+import { Modal } from '../base/Modal.js'
 import { Tooltip } from '../base/Tooltip.js'
 import { FileCard } from '../files/FileCard.js'
 import styles from './MessageFile.module.css'
 
+const ACTIVE_MIMES = new Set([
+  'text/html',
+  'application/xhtml+xml',
+  'image/svg+xml',
+  'text/xml',
+  'application/xml',
+  'text/javascript',
+  'application/javascript',
+])
+
+const ACTIVE_EXTS = new Set(['html', 'htm', 'xhtml', 'xht', 'svg', 'svgz', 'xml'])
+
+const isActiveContent = (name: string, mimeType: string) => {
+  const mime = mimeType.split(';', 1)[0]?.trim().toLowerCase() ?? ''
+  return ACTIVE_MIMES.has(mime) || ACTIVE_EXTS.has(getFileExt(name))
+}
+
+/** HTML / SVG 等活动类型禁止直接导航到同源 blob: 标签页，改为以二进制流触发下载。 */
+const downloadBlobSafely = (blob: Blob, name: string) => {
+  const safeBlob = new Blob([blob], { type: 'application/octet-stream' })
+  const objectUrl = URL.createObjectURL(safeBlob)
+  const anchor = document.createElement('a')
+  anchor.href = objectUrl
+  anchor.download = name || 'attachment'
+  anchor.rel = 'noreferrer'
+  anchor.click()
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000)
+}
+
+type LoadedFile = { id: string; url: string | null; blob: Blob | null }
+
 /** 原件从 IndexedDB 读出并生成本地地址；undefined 表示加载中，null 表示原件缺失。 */
-const useFileUrl = (id: string) => {
-  const [fileUrl, setFileUrl] = useState<{ id: string; url: string | null } | null>(null)
+const useFileAsset = (id: string) => {
+  const [fileAsset, setFileAsset] = useState<LoadedFile | null>(null)
   useEffect(() => {
     let objectUrl: string | null = null
     let cancelled = false
-    loadFile(id).then((blob) => {
-      if (!cancelled) {
-        objectUrl = blob ? URL.createObjectURL(blob) : null
-        setFileUrl({ id, url: objectUrl })
-      }
-    })
+    loadFile(id)
+      .then((blob) => {
+        if (!cancelled) {
+          objectUrl = blob ? URL.createObjectURL(blob) : null
+          setFileAsset({ id, url: objectUrl, blob: blob ?? null })
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setFileAsset({ id, url: null, blob: null })
+        }
+      })
     return () => {
       cancelled = true
       if (objectUrl) {
@@ -28,7 +67,7 @@ const useFileUrl = (id: string) => {
       }
     }
   }, [id])
-  return fileUrl?.id === id ? fileUrl.url : undefined
+  return fileAsset?.id === id ? fileAsset : undefined
 }
 
 /** 历史或失效附件的补传状态：只在还没有 serverId 时显示 */
@@ -56,8 +95,13 @@ export const MessageFile = ({
   onRetry: (() => void) | null
 }) => {
   const t = useTranslate()
-  const url = useFileUrl(file.id)
+  const asset = useFileAsset(file.id)
+  const url = asset ? asset.url : undefined
+  const blob = asset?.blob ?? null
   const [failedUrl, setFailedUrl] = useState<string | null>(null)
+  const [previewOpen, setPreviewOpen] = useState(false)
+  const savingRef = useRef(false)
+  const canDeviceSave = useDeviceFeatures((state) => state.save)
   const upload = useUploadState(file)
   const uploading = upload?.status === 'uploading'
   const failed = upload?.status === 'error'
@@ -65,6 +109,7 @@ export const MessageFile = ({
   const errorText = failed ? t(upload.error.key, upload.error.params) : undefined
 
   const retry = retryable ? onRetry : null
+  const active = isActiveContent(file.name, blob?.type || file.mimeType)
 
   if (file.isImage && url !== null) {
     const preview = url ? (
@@ -134,8 +179,37 @@ export const MessageFile = ({
       )
     }
 
-    // 正常态：链接到原件
-    return url ? (
+    // 正常态：鸿蒙端和活动类型图片使用应用内弹窗预览，避免 ArkWeb 拦截或同源 blob 执行脚本
+    if (!url) {
+      return <div className={styles.image} />
+    }
+    if (__HARMONY_APP__ || active) {
+      return (
+        <>
+          <button
+            type="button"
+            className={clsx(styles.image, styles.imageThumb)}
+            title={file.name}
+            aria-label={file.name}
+            onClick={() => setPreviewOpen(true)}
+          >
+            {preview}
+          </button>
+          {previewOpen ? (
+            <Modal
+              title={file.name}
+              closable
+              className={styles.previewModal}
+              mainClassName={styles.previewMain}
+              onClose={() => setPreviewOpen(false)}
+            >
+              <img className={styles.previewImage} src={url} alt={file.name} />
+            </Modal>
+          ) : null}
+        </>
+      )
+    }
+    return (
       <a
         className={clsx(styles.image, styles.imageThumb)}
         href={url}
@@ -145,11 +219,35 @@ export const MessageFile = ({
       >
         {preview}
       </a>
-    ) : (
-      // 原件还没加载出来（极短暂）
-      <div className={styles.image} />
     )
   }
+
+  const openDocument =
+    url && blob && !upload
+      ? __HARMONY_APP__
+        ? canDeviceSave
+          ? () => {
+              if (savingRef.current) {
+                return
+              }
+              savingRef.current = true
+              void blob
+                .arrayBuffer()
+                .then((data) => saveDeviceFile(file.name, data))
+                .catch(() => {})
+                .finally(() => {
+                  savingRef.current = false
+                })
+            }
+          : undefined
+        : () => {
+            if (active) {
+              downloadBlobSafely(blob, file.name)
+            } else {
+              window.open(url, '_blank', 'noreferrer')
+            }
+          }
+      : undefined
 
   return (
     <FileCard
@@ -158,7 +256,7 @@ export const MessageFile = ({
       status={uploading ? 'uploading' : failed ? 'error' : 'done'}
       error={errorText}
       onRetry={retry ?? undefined}
-      onOpen={url && !upload ? () => window.open(url, '_blank', 'noreferrer') : undefined}
+      onOpen={openDocument}
     />
   )
 }

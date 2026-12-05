@@ -84,10 +84,24 @@ const searchResult: Read<SearchResult> = (value) => {
   }
 }
 
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
+const safeIdentifier: Read<string> = (value) => {
+  const id = string(value)
+  return id &&
+    !id.includes('\0') &&
+    !/[/\\]/.test(id) &&
+    id !== '.' &&
+    id !== '..' &&
+    !UNSAFE_KEYS.has(id)
+    ? id
+    : invalid()
+}
+
 const fileEntry: Read<FileEntry> = (value) => {
   const item = record(value)
   return {
-    id: string(item.id),
+    id: safeIdentifier(item.id),
     file_name: string(item.file_name),
     file_size: count(item.file_size),
     token_usage: nullable(count)(item.token_usage),
@@ -220,11 +234,8 @@ const message: Read<ChatMessage> = (value) => {
   }
 }
 
-/** 会话 ID 用于拼接条目名，不能含路径分隔符 */
-const sessionId: Read<string> = (value) => {
-  const id = string(value)
-  return id && !/[/\\]/.test(id) && id !== '.' && id !== '..' ? id : invalid()
-}
+/** 会话 ID 用于拼接条目名，不能含路径分隔符、空字符或原型保留键名 */
+const sessionId: Read<string> = safeIdentifier
 
 /** 版本号用于校验归档格式兼容性；字段结构由各字段的校验函数保证。 */
 export const checkManifest = (value: unknown): void => {

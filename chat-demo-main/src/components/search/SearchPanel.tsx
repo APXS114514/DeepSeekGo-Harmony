@@ -1,4 +1,4 @@
-import { useState, type Ref } from 'react'
+import { useId, useState, type Ref } from 'react'
 import { useTranslate } from '../../i18n/index.js'
 import { IconCloseOutline16 } from '../base/icons.js'
 import { IconButton } from '../base/IconButton.js'
@@ -15,15 +15,21 @@ export const SearchPanel = ({
   closing: boolean
 }) => {
   const t = useTranslate()
+  const headingId = useId()
   const sources = useSearchPanel((state) => state.sources)
   const [lastSources, setLastSources] = useState(sources)
   if (!closing && sources !== lastSources) {
     setLastSources(sources)
   }
   return (
-    <aside ref={panelRef} className={styles.panel} data-closing={closing ? '' : undefined}>
+    <aside
+      ref={panelRef}
+      className={styles.panel}
+      aria-labelledby={headingId}
+      data-closing={closing ? '' : undefined}
+    >
       <div className={styles.header}>
-        <div role="heading" className={styles.title}>
+        <div id={headingId} role="heading" aria-level={2} className={styles.title}>
           {t('searchResult')}
         </div>
         <IconButton

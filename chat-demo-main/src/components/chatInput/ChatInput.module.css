@@ -299,6 +299,7 @@
   }
 
   &[data-cancel-armed] {
+    background: linear-gradient(rgba(229, 72, 77, 0.16), transparent);
     background: linear-gradient(
       color-mix(in srgb, var(--dsw-alias-state-error-primary) 16%, transparent),
       transparent
@@ -495,6 +496,7 @@
   height: 15px;
   box-sizing: border-box;
   border-radius: 50%;
+  border: 1.75px solid rgba(128, 128, 128, 0.24);
   border: 1.75px solid color-mix(in srgb, currentColor 24%, transparent);
   border-top-color: currentColor;
   animation: spin 0.8s linear infinite;
@@ -544,6 +546,7 @@
   margin-bottom: 8px;
   padding: 8px 12px;
   border-radius: 12px;
+  background: var(--dsw-alias-bg-layer-2);
   background: color-mix(in srgb, #e6a73e 15%, var(--dsw-alias-bg-layer-2));
   color: var(--dsw-alias-label-primary);
   font-size: 12px;
@@ -562,6 +565,7 @@
 }
 
 .contextRejected {
+  background: var(--dsw-alias-bg-layer-2);
   background: color-mix(
     in srgb,
     var(--dsw-alias-state-error-primary) 12%,

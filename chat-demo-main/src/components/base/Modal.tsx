@@ -15,7 +15,7 @@ import { useBackLayer } from '../../services/backStack.js'
 import styles from './Modal.module.css'
 
 /** 当前打开的弹窗，后打开的在末尾；叠放时 Esc 只关闭最上层 */
-const openModals: object[] = []
+const openModals: { closing: boolean }[] = []
 const FOCUSABLE =
   'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]'
 const listeners = new Set<() => void>()
@@ -23,6 +23,7 @@ const subscribe = (listener: () => void) => {
   listeners.add(listener)
   return () => listeners.delete(listener)
 }
+export const isModalOpen = () => openModals.some((modal) => !modal.closing)
 export const useModalOpen = () => useSyncExternalStore(subscribe, () => openModals.length > 0)
 
 /** 遮罩 + 居中卡片，带独立返回动作的弹窗可用 Esc 返回上一层。 */
@@ -63,6 +64,8 @@ export const Modal = ({
   onCloseRef.current = closing ? () => {} : onClose
   const onBackRef = useRef(onBack)
   onBackRef.current = closing ? () => {} : onBack
+  const tokenRef = useRef({ closing })
+  tokenRef.current.closing = closing
   useBackLayer(!closing, () => onBackRef.current())
   useLayoutEffect(() => {
     const dialog = dialogRef.current
@@ -70,7 +73,7 @@ export const Modal = ({
       return
     }
     const target = previousFocus.current
-    const token = {}
+    const token = tokenRef.current
     const focusable = () =>
       Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
         (item) =>
@@ -78,11 +81,11 @@ export const Modal = ({
       )
     openModals.push(token)
     listeners.forEach((listener) => listener())
-    if (!dialog.contains(document.activeElement)) {
+    if (!token.closing && !dialog.contains(document.activeElement)) {
       ;(focusable()[0] ?? dialog).focus({ preventScroll: true })
     }
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || openModals.at(-1) !== token) {
+      if (event.defaultPrevented || token.closing || openModals.at(-1) !== token) {
         return
       }
       if (event.key === 'Escape') {
@@ -103,7 +106,10 @@ export const Modal = ({
     document.addEventListener('keydown', onKeyDown)
     return () => {
       const wasTop = openModals.at(-1) === token
-      openModals.splice(openModals.indexOf(token), 1)
+      const index = openModals.indexOf(token)
+      if (index >= 0) {
+        openModals.splice(index, 1)
+      }
       listeners.forEach((listener) => listener())
       document.removeEventListener('keydown', onKeyDown)
       if (
@@ -116,13 +122,28 @@ export const Modal = ({
     }
   }, [])
 
+  // 退场动画期间再次快速打开时，弹窗未卸载，需要重新把焦点放回对话框内。
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current
+    if (closing || !dialog || dialog.contains(document.activeElement)) {
+      return
+    }
+    const first = Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE)).find(
+      (item) =>
+        item.tabIndex >= 0 && !item.closest('[inert], [hidden]') && item.getClientRects().length
+    )
+    ;(first ?? dialog).focus({ preventScroll: true })
+  }, [closing])
+
   return createPortal(
     <div
       ref={overlayRef}
       className={clsx(styles.overlay, overlayClassName)}
       data-viewport-motion=""
       data-closing={closing ? '' : undefined}
-      onMouseDown={(event) => event.target === event.currentTarget && onCloseRef.current()}
+      onMouseDown={(event) =>
+        event.button === 0 && event.target === event.currentTarget && onCloseRef.current()
+      }
     >
       <div
         ref={dialogRef}

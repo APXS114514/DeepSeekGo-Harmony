@@ -33,6 +33,7 @@
   padding-right: var(--app-display-safe-right);
   padding-bottom: var(--frame-safe-bottom);
   padding-left: var(--app-display-safe-left);
+  transition-property: none;
 }
 
 /* top 实时补偿视口平移，高度才参与键盘过渡，避免画面在屏幕上向反方向回跳。 */

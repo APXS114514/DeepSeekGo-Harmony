@@ -1,5 +1,6 @@
 import { BusinessError } from '@kit.BasicServicesKit';
 import { textToSpeech } from '@kit.CoreSpeechKit';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { DeviceStatus } from './DeviceStatus';
 
 interface SpeechTask {
@@ -69,34 +70,39 @@ export class LocalSpeech {
     this.stop();
     try {
       this.engine?.shutdown();
+    } catch (error) {
+      hilog.warn(0x0000, 'PocketChat', 'Cannot shutdown speech engine: %{public}d', (error as BusinessError).code);
     } finally {
       this.engine = null;
     }
   }
 
   private speakNext(task: SpeechTask): void {
-    if (!task.remaining) {
-      this.finish(task, DeviceStatus.OK);
-      return;
-    }
-    let count = Math.min(1800, task.remaining.length);
-    if (count < task.remaining.length) {
-      const part = task.remaining.slice(0, count);
-      const boundary = Math.max(part.lastIndexOf('。'), part.lastIndexOf('\n'), part.lastIndexOf('. '));
-      if (boundary > count / 2) {
-        count = boundary + 1;
-      } else {
-        const final = part.charCodeAt(count - 1);
-        if (final >= 0xd800 && final <= 0xdbff) {
-          count--;
+    while (task.remaining) {
+      let count = Math.min(1800, task.remaining.length);
+      if (count < task.remaining.length) {
+        const part = task.remaining.slice(0, count);
+        const boundary = Math.max(part.lastIndexOf('。'), part.lastIndexOf('\n'), part.lastIndexOf('. '));
+        if (boundary > count / 2) {
+          count = boundary + 1;
+        } else {
+          const final = part.charCodeAt(count - 1);
+          if (final >= 0xd800 && final <= 0xdbff) {
+            count--;
+          }
         }
       }
+      const text = task.remaining.slice(0, count).trim();
+      task.remaining = task.remaining.slice(count).trimStart();
+      if (!text) {
+        continue;
+      }
+      task.requestId = 'local' + (++this.serial);
+      const extraParams: Record<string, Object> = { 'languageContext': 'zh-CN', 'playType': 1 };
+      this.engine?.speak(text, { requestId: task.requestId, extraParams });
+      return;
     }
-    const text = task.remaining.slice(0, count).trim();
-    task.remaining = task.remaining.slice(count).trimStart();
-    task.requestId = 'local' + (++this.serial);
-    const extraParams: Record<string, Object> = { 'languageContext': 'zh-CN', 'playType': 1 };
-    this.engine?.speak(text, { requestId: task.requestId, extraParams });
+    this.finish(task, DeviceStatus.OK);
   }
 
   private finish(task: SpeechTask, status: number): void {
@@ -112,12 +118,17 @@ export class LocalSpeech {
     if (this.engine) {
       return this.engine;
     }
-    const loading = this.loading ?? this.createEngine();
+    if (this.loading) {
+      return await this.loading;
+    }
+    const loading = this.createEngine();
     this.loading = loading;
     try {
       return await loading;
     } finally {
-      this.loading = null;
+      if (this.loading === loading) {
+        this.loading = null;
+      }
     }
   }
 
