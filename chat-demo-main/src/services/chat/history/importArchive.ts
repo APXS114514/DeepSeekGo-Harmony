@@ -19,10 +19,6 @@ const SESSION_BATCH_COUNT = 32
 const SESSION_BATCH_BYTES = 2 * 1024 * 1024
 const IMAGE_BATCH_COUNT = 16
 const IMAGE_BATCH_BYTES = 4 * 1024 * 1024
-const MAX_MANIFEST_BYTES = 64 * 1024
-const MAX_JSON_BYTES = 64 * 1024 * 1024
-const MAX_IMAGE_BYTES = 64 * 1024 * 1024
-const MAX_SKIPPED_BYTES = 64 * 1024 * 1024
 
 /** 从原件字节补充图片 MIME；无法识别时为空字符串，图片身份仍由归档的 is_image 决定。 */
 const imageType = (bytes: Uint8Array): string => {
@@ -52,10 +48,7 @@ const imageType = (bytes: Uint8Array): string => {
   return ''
 }
 
-const readJson = async (entry: ArchiveEntry, maxBytes = MAX_JSON_BYTES): Promise<unknown> => {
-  if (entry.size > maxBytes) {
-    fail('backupIncomplete')
-  }
+const readJson = async (entry: ArchiveEntry): Promise<unknown> => {
   const decoder = new TextDecoder()
   let text = ''
   for await (const chunk of entry.stream) {
@@ -67,13 +60,6 @@ const readJson = async (entry: ArchiveEntry, maxBytes = MAX_JSON_BYTES): Promise
   } catch {
     return fail('backupInvalidJson')
   }
-}
-
-const skipCheckedEntry = async (entry: ArchiveEntry, maxBytes = MAX_SKIPPED_BYTES) => {
-  if (entry.size > maxBytes) {
-    fail('backupIncomplete')
-  }
-  await skipEntry(entry)
 }
 
 /**
@@ -90,7 +76,7 @@ export const checkArchiveFormat = async (file: File): Promise<OpenArchive> => {
       if (entry.path !== MANIFEST_PATH) {
         fail('backupUnrecognized')
       }
-      checkManifest(await readJson(entry, MAX_MANIFEST_BYTES))
+      checkManifest(await readJson(entry))
       return archive
     }
   } catch (error) {
@@ -136,11 +122,8 @@ export const importArchive = async (
   }
 
   const saveImage = async (entry: ArchiveEntry, id: string) => {
-    if (entry.size > MAX_IMAGE_BYTES) {
-      fail('backupIncomplete')
-    }
     if (stored.has(id)) {
-      await skipCheckedEntry(entry, MAX_IMAGE_BYTES)
+      await skipEntry(entry)
       return
     }
     if (imageBatchBytes + entry.size > IMAGE_BATCH_BYTES) {
@@ -162,10 +145,10 @@ export const importArchive = async (
       const sessionId = parseSessionPath(path)
       if (processed === 0) {
         // 进入暂存前已校验 manifest，继续校验条目大小和 CRC。
-        await skipCheckedEntry(entry, MAX_MANIFEST_BYTES)
+        await skipEntry(entry)
       } else if (path === USER_PATH && !index && imported.size === 0) {
         // 账号信息（已脱敏）不导入；文件可能缺失。
-        await skipCheckedEntry(entry)
+        await skipEntry(entry)
       } else if (sessionId !== null && !index) {
         if (sessionBatchBytes + entry.size > SESSION_BATCH_BYTES) {
           await flushSessions()
@@ -205,7 +188,7 @@ export const importArchive = async (
       ) {
         // 没有被引用的条目不保存，引用了但缺失的图片只展示文件名。
         const id = images.get(path)
-        await (id === undefined ? skipCheckedEntry(entry) : saveImage(entry, id))
+        await (id === undefined ? skipEntry(entry) : saveImage(entry, id))
       } else {
         fail('backupIncomplete')
       }

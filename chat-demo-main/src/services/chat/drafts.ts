@@ -24,17 +24,20 @@ export type Draft = { text: string; attachments: DraftAttachment[] }
 
 export const EMPTY_DRAFT: Draft = { text: '', attachments: [] }
 
-/** 草稿只保存在本次页面的内存中，独立于会话详情缓存；null 是新对话的草稿。 */
-export const useDrafts = create<{ drafts: Map<string | null, Draft> }>(() => ({
+/** 新对话草稿仅存于内存。普通用 null，无痕用独立符号，已有会话用 ID。 */
+export const PRIVATE_DRAFT = Symbol('incognito')
+export type DraftKey = string | null | typeof PRIVATE_DRAFT
+
+export const useDrafts = create<{ drafts: Map<DraftKey, Draft> }>(() => ({
   drafts: new Map(),
 }))
 
-export const getDraft = (sessionId: string | null): Draft =>
+export const getDraft = (sessionId: DraftKey): Draft =>
   useDrafts.getState().drafts.get(sessionId) ?? EMPTY_DRAFT
 
 export const hasDraft = ({ text, attachments }: Draft) => text.length > 0 || attachments.length > 0
 
-const updateDraft = (sessionId: string | null, update: (draft: Draft) => Draft) =>
+const updateDraft = (sessionId: DraftKey, update: (draft: Draft) => Draft) =>
   useDrafts.setState((state) => {
     const draft = update(state.drafts.get(sessionId) ?? EMPTY_DRAFT)
     const drafts = new Map(state.drafts)
@@ -46,7 +49,7 @@ const updateDraft = (sessionId: string | null, update: (draft: Draft) => Draft) 
     return { drafts }
   })
 
-export const setDraftText = (sessionId: string | null, text: string) =>
+export const setDraftText = (sessionId: DraftKey, text: string) =>
   updateDraft(sessionId, (draft) => ({ ...draft, text }))
 
 const upload = (attachment: DraftAttachment, apiKey: string) => {
@@ -115,7 +118,7 @@ export const makeMessageDraft = (
 })
 
 /** 同时移交草稿和预览，不触发取消上传。 */
-export const transferDraft = (source: string, destination: string | null, draft: Draft) =>
+export const transferDraft = (source: string, destination: DraftKey, draft: Draft) =>
   useDrafts.setState((state) => {
     const drafts = new Map(state.drafts)
     if (drafts.get(source) === draft) {
@@ -127,7 +130,7 @@ export const transferDraft = (source: string, destination: string | null, draft:
 
 /** 整批校验通过后才创建预览和开始上传。 */
 export const addDraftFiles = (
-  sessionId: string | null,
+  sessionId: DraftKey,
   files: File[],
   apiKey: string
 ): TranslationMessage | null => {
@@ -152,18 +155,16 @@ export const addDraftFiles = (
   return null
 }
 
-export const retryDraftAttachment = (
-  sessionId: string | null,
-  attachmentId: string,
-  apiKey: string
-) => {
+export const retryDraftAttachment = (sessionId: DraftKey, attachmentId: string, apiKey: string) => {
   const attachment = getDraft(sessionId).attachments.find((item) => item.id === attachmentId)
   if (attachment) {
     upload(attachment, apiKey)
   }
 }
 
-/** 发送按钮和实际提交共用规则：有内容，且全部附件已上传成功。 */
+export const uploadedFile = (task: UploadTask | undefined) =>
+  task?.status === 'done' && task.serverId ? task : null
+
 export const prepareDraftMessage = (draft: Draft, tasks: Record<string, UploadTask>) => {
   const text = draft.text.trim()
   if (!text && draft.attachments.length === 0) {
@@ -171,8 +172,8 @@ export const prepareDraftMessage = (draft: Draft, tasks: Record<string, UploadTa
   }
   const files: (FileAttachment & { serverId: string; blob: Blob })[] = []
   for (const attachment of draft.attachments) {
-    const task = tasks[attachment.id]
-    if (task?.status !== 'done' || !task.serverId) {
+    const task = uploadedFile(tasks[attachment.id])
+    if (!task) {
       return null
     }
     files.push({
@@ -198,7 +199,7 @@ const releaseAttachment = (attachment: DraftAttachment, cancel: boolean) => {
   }
 }
 
-export const removeDraftAttachment = (sessionId: string | null, attachmentId: string) => {
+export const removeDraftAttachment = (sessionId: DraftKey, attachmentId: string) => {
   const attachment = getDraft(sessionId).attachments.find((item) => item.id === attachmentId)
   if (!attachment) {
     return
@@ -211,15 +212,14 @@ export const removeDraftAttachment = (sessionId: string | null, attachmentId: st
 }
 
 /** 发送成功后原件与 serverId 已交给会话，释放预览但保留上传完成态。 */
-export const clearSentDraft = (sessionId: string | null) => {
-  getDraft(sessionId).attachments.forEach((attachment) => releaseAttachment(attachment, false))
-  updateDraft(sessionId, () => EMPTY_DRAFT)
-}
-
-/** 删除会话或替换历史成功后，释放尚未发送的草稿及上传任务。 */
-export const clearDraft = (sessionId: string | null) => {
-  getDraft(sessionId).attachments.forEach((attachment) => releaseAttachment(attachment, true))
-  updateDraft(sessionId, () => EMPTY_DRAFT)
+/** 发送后会话接管上传结果，仅释放预览；删除草稿时同时取消上传。 */
+export const clearDraft = (key: DraftKey, cancelUploads = true) => {
+  const draft = getDraft(key)
+  if (draft === EMPTY_DRAFT) {
+    return
+  }
+  draft.attachments.forEach((attachment) => releaseAttachment(attachment, cancelUploads))
+  updateDraft(key, () => EMPTY_DRAFT)
 }
 
 export const clearAllDrafts = () => {

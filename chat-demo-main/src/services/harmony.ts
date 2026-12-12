@@ -654,9 +654,9 @@ export const requestNotificationPermission = async (openSettings = false): Promi
 }
 
 /** 由用户在系统文件管理器里选择位置并保存，返回 DeviceStatus。 */
-export const saveDeviceFile = async (name: string, data: ArrayBuffer): Promise<number> => {
+export const saveDeviceFile = async (name: string, blob: Blob): Promise<number> => {
   try {
-    return (await requestDeviceFrame('save-file', name, data, PICKER_TIMEOUT)).status
+    return (await requestDeviceFrame('save-file', name, await blob.arrayBuffer(), PICKER_TIMEOUT)).status
   } catch {
     return DeviceStatus.failed
   }

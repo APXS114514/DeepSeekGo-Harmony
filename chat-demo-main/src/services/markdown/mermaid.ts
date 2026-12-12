@@ -100,6 +100,7 @@ export const renderMermaid = (
       theme: dark ? 'dark' : 'default',
       securityLevel: 'strict',
       htmlLabels: false,
+      flowchart: { htmlLabels: false },
       secure: [
         'secure',
         'securityLevel',

@@ -314,9 +314,8 @@ export const snapshotMemories = (): MemorySnapshot =>
  */
 export const buildSystemPrompt = (
   base: string,
-  { memory = true, extra }: { memory?: boolean | MemorySnapshot; extra?: string } = {}
-): string => {
-  const {
+  { memory = true, extra }: { memory?: boolean | MemorySnapshot; extra?: string } = {},
+  {
     aboutUser,
     responseStyle,
     instructionsEnabled,
@@ -326,6 +325,7 @@ export const buildSystemPrompt = (
     personaCards,
     activePersonaId,
   } = usePersonalization.getState()
+): string => {
   const parts = [base]
   if (extra?.trim()) {
     parts.push(extra.trim())
@@ -342,14 +342,15 @@ export const buildSystemPrompt = (
   if (persona) {
     parts.push(`${translate('personalPromptPersona')}\n${persona.name}\n${persona.prompt}`)
   }
-  let used: MemorySnapshot = []
-  if (memory === true) {
-    used = memories
-  } else if (memory) {
+  if (!memoryEnabled || !memory) {
+    return parts.join('\n\n')
+  }
+  let used: MemorySnapshot = memories
+  if (memory !== true) {
     const ids = new Set(memories.map(({ id }) => id))
     used = memory.filter(({ id }) => ids.has(id))
   }
-  if (memoryEnabled && used.length > 0) {
+  if (used.length > 0) {
     parts.push(
       `${translate('personalPromptMemory')}\n${used.map((memory) => `- ${memory.text}`).join('\n')}`
     )

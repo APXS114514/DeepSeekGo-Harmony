@@ -29,7 +29,7 @@ export const getContextRejection = (messages: Message[]) => {
 }
 
 /** 依据官方字符换算给近似值，按 UTF-16 计量的表情及其他非 ASCII 内容保留余量。 */
-const textTokens = (text: string) => {
+export const textTokens = (text: string) => {
   let ascii = 0
   for (let i = 0; i < text.length; i++) {
     ascii += Number(text.charCodeAt(i) < 128)
@@ -94,12 +94,11 @@ export const getHistoryContext = (messages: Message[]) => {
 export const estimateContext = (
   history: ReturnType<typeof getHistoryContext>,
   draft: Draft,
-  system: string,
+  systemTokens: number,
   thinking: boolean,
   maxTokens: number | null
 ) => {
-  let tokens =
-    history.tokens + textTokens(draft.text.trim()) + textTokens(system) + REQUEST_OVERHEAD
+  let tokens = history.tokens + textTokens(draft.text.trim()) + systemTokens + REQUEST_OVERHEAD
   let unknownFiles = history.unknownFiles
   for (const { file, isImage } of draft.attachments) {
     const estimate = fileTokens({ size: file.size, name: file.name, isImage })

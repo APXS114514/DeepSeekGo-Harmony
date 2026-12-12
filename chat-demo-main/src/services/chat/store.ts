@@ -32,7 +32,8 @@ import * as db from './db.js'
 import {
   clearAllDrafts,
   clearDraft,
-  clearSentDraft,
+  PRIVATE_DRAFT,
+  type DraftKey,
   getDraft,
   hasDraft,
   makeMessageDraft,
@@ -637,8 +638,9 @@ export const carryDraftToNewChat = async (sessionId: string): Promise<boolean> =
     draft = makeMessageDraft(question.content, files, apiKey ?? '')
   }
   const incognito = session.ephemeral === true
-  const empty = hasDraft(getDraft(null)) ? createEmptySession(Date.now(), incognito) : null
-  transferDraft(sessionId, empty?.id ?? null, draft)
+  const destination = incognito ? PRIVATE_DRAFT : null
+  const empty = hasDraft(getDraft(destination)) ? createEmptySession(Date.now(), incognito) : null
+  transferDraft(sessionId, empty?.id ?? destination, draft)
   if (empty) {
     openEmptySession(empty)
     persist(empty.id)
@@ -925,21 +927,21 @@ export const forkSessionFromMessage = (
 }
 
 /**
- * 提交指定会话的最新草稿；null 表示新建会话。
+ * 按草稿所属的会话或新对话模式提交。
  * 同步接收成功才清空草稿，附件原件由会话接管；保存失败仍通过保存入口重试。
  */
-export const sendMessage = (targetSessionId: string | null) => {
+export const sendMessage = (key: DraftKey) => {
   if (get().importingHistory || !get().ready) {
     return false
   }
-  const draft = getDraft(targetSessionId)
+  const draft = getDraft(key)
   const prepared = prepareDraftMessage(draft, useUploads.getState().tasks)
   if (!prepared) {
     return false
   }
   const { text, files } = prepared
   const now = Date.now()
-  let sessionId = targetSessionId
+  let sessionId = typeof key === 'string' ? key : null
   if (
     sessionId !== null &&
     (deletingSessions.has(sessionId) ||
@@ -950,7 +952,7 @@ export const sendMessage = (targetSessionId: string | null) => {
     return false
   }
   if (sessionId === null) {
-    const session = createEmptySession(now, get().incognito)
+    const session = createEmptySession(now, key === PRIVATE_DRAFT)
     sessionId = session.id
     openEmptySession(session)
   }
@@ -991,7 +993,7 @@ export const sendMessage = (targetSessionId: string | null) => {
     ])
   }
   persist(sessionId)
-  clearSentDraft(targetSessionId)
+  clearDraft(key, false)
   void streamReply(sessionId, reply, { history, question, draft })
   return true
 }

@@ -31,26 +31,16 @@ export const receiveSharedContent = ({ items, skipped }: SharedContent) => {
     showToast({ key: 'harmonyShareBusy' })
     return
   }
-  setIncognito(false)
-  newChat()
-  closeMobileSider()
-  closeSearchPanel()
-  closeHistorySearch()
-  closeShare()
-
-  const text = items
-    .flatMap((item) => (item.kind === 'text' ? [item.text.trim()] : []))
-    .filter(Boolean)
-    .join('\n\n')
-  if (text) {
-    const current = getDraft(null).text.trimEnd()
-    setDraftText(null, current ? `${current}\n\n${text}` : text)
-  }
-
-  let failed = skipped
+  const paragraphs: string[] = []
   const files: File[] = []
+  let failed = skipped
   for (const item of items) {
-    if (item.kind === 'file') {
+    if (item.kind === 'text') {
+      const text = item.text.trim()
+      if (text) {
+        paragraphs.push(text)
+      }
+    } else {
       const file = decodeFile(item.name, item.data)
       if (file) {
         files.push(file)
@@ -59,23 +49,35 @@ export const receiveSharedContent = ({ items, skipped }: SharedContent) => {
       }
     }
   }
-  let addedFiles = false
-  if (files.length > 0) {
-    if (ensureApiKey()) {
-      closeSettings()
-      const error = addDraftFiles(null, files, useSettings.getState().apiKey ?? '')
-      if (error) {
-        showToast(error)
-        return
-      }
-      addedFiles = true
-    }
-  } else if (useSettings.getState().apiKey) {
+  if (failed) {
+    showToast({ key: 'harmonyShareSkipped', params: { count: failed } })
+  }
+  if (!paragraphs.length && !files.length) {
+    return
+  }
+
+  setIncognito(false)
+  newChat()
+  closeMobileSider()
+  closeSearchPanel()
+  closeHistorySearch()
+  closeShare()
+
+  if (paragraphs.length) {
+    setDraftText(null, [getDraft(null).text.trimEnd(), ...paragraphs].filter(Boolean).join('\n\n'))
+  }
+  const { apiKey } = useSettings.getState()
+  if (apiKey) {
     closeSettings()
   }
-  if (failed > 0) {
-    showToast({ key: 'harmonyShareSkipped', params: { count: failed } })
-  } else if (text || addedFiles) {
+  if (files.length && ensureApiKey()) {
+    const error = addDraftFiles(null, files, apiKey ?? '')
+    if (error) {
+      showToast(error)
+      return
+    }
+  }
+  if (!failed && (paragraphs.length || apiKey)) {
     showToast({ key: 'harmonyShareReceived' })
   }
 }

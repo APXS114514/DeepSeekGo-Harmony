@@ -1293,7 +1293,7 @@ const ExportHistory = ({ disabled }: { disabled: boolean }) => {
     try {
       const { name, blob } = await exportHistory()
       if (__HARMONY_APP__) {
-        const result = await saveDeviceFile(name, await blob.arrayBuffer())
+        const result = await saveDeviceFile(name, blob)
         if (result === DeviceStatus.ok) {
           showToast({ key: 'harmonySaveDone' })
         } else if (result !== DeviceStatus.cancelled) {

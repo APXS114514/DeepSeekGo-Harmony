@@ -159,6 +159,7 @@ export const en = {
   backupUnrecognized: 'Unrecognized file. Select a DeepSeek history ZIP.',
   backupNewerVersion: 'This file uses a newer version. Update the app before importing.',
   backupInvalidVersion: 'Invalid file version. Cannot import.',
+  backupTooLarge: 'Backup too large. Each conversation or image can be up to 64 MiB, with a total limit of 2 GiB.',
   backupIncomplete: 'Incomplete file. Cannot import.',
   backupInvalidBranches: 'Corrupted message branches. Cannot import.',
   backupInvalidFiles: 'Corrupted attachment data. Cannot import.',

@@ -1,12 +1,11 @@
 import { Inflate } from 'fflate'
+import { fitsArchive } from './paths.js'
 
 const READ_CHUNK_BYTES = 256 * 1024
 const READ_WINDOW_BYTES = 512 * 1024
 // 控制每轮同步解压的工作量；输出交给调用方保存后才继续读取。
 const INFLATE_CHUNK_BYTES = 8 * 1024
 /** 防止恶意压缩包（ZIP Bomb）耗尽内存或阻塞主线程。 */
-const MAX_ENTRY_BYTES = 100 * 1024 * 1024
-const MAX_TOTAL_UNCOMPRESSED_BYTES = 2 * 1024 * 1024 * 1024
 const RATIO_CHECK_MIN_BYTES = 4 * 1024 * 1024
 const MAX_COMPRESSION_RATIO = 100
 
@@ -163,9 +162,6 @@ const readDirectory = async (sizeInBytes: number, readBytes: ReadBytes): Promise
       flags & ~0x80e ||
       (method !== 0 && method !== 8) ||
       compressedSize === 0xffffffff ||
-      entrySize === 0xffffffff ||
-      entrySize > MAX_ENTRY_BYTES ||
-      totalUncompressed > MAX_TOTAL_UNCOMPRESSED_BYTES ||
       (method === 8 &&
         entrySize > RATIO_CHECK_MIN_BYTES &&
         entrySize > Math.max(compressedSize, 1) * MAX_COMPRESSION_RATIO) ||
@@ -181,7 +177,11 @@ const readDirectory = async (sizeInBytes: number, readBytes: ReadBytes): Promise
     const path = decodePath(name, flags)
     // 目录和同名文件也不能互相覆盖。
     const identity = path.endsWith('/') ? path.slice(0, -1) : path
-    if (paths.has(identity) || (path.endsWith('/') && entrySize !== 0)) {
+    if (
+      !fitsArchive(path, entrySize, totalUncompressed) ||
+      paths.has(identity) ||
+      (path.endsWith('/') && entrySize !== 0)
+    ) {
       invalid()
     }
     paths.add(identity)

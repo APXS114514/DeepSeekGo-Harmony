@@ -42,7 +42,7 @@ export const Welcome = () => {
             {t(incognito ? 'incognitoExit' : 'incognitoEnter')}
           </button>
         </div>
-        <ChatInput sessionId={null} />
+        <ChatInput key={incognito ? 'private' : 'normal'} sessionId={null} />
         {isMobile ? <div className={styles.caveat}>{t('contentCaveat')}</div> : null}
       </div>
     </div>

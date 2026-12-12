@@ -25,6 +25,7 @@ import {
   estimateContext,
   getHistoryContext,
   matchesRejectedDraft,
+  textTokens,
 } from '../../services/chat/context.js'
 import { getProactiveChartSystemPrompt } from '../../services/localInfo.js'
 import { buildSystemPrompt, usePersonalization } from '../../services/personalization.js'
@@ -33,7 +34,8 @@ import {
   EMPTY_DRAFT,
   getDraft,
   hasDraft,
-  prepareDraftMessage,
+  PRIVATE_DRAFT,
+  uploadedFile,
   removeDraftAttachment,
   retryDraftAttachment,
   setDraftText,
@@ -76,12 +78,16 @@ export const ChatInput = memo(function ChatInput({ sessionId }: { sessionId: str
 
 const Input = ({ sessionId }: { sessionId: string | null }) => {
   const t = useTranslate()
-  const draft = useDrafts((state) => state.drafts.get(sessionId) ?? EMPTY_DRAFT)
+  const incognito = useChatStore((state) => state.incognito)
+  const draftKey = sessionId === null && incognito ? PRIVATE_DRAFT : sessionId
+  const draft = useDrafts((state) => state.drafts.get(draftKey) ?? EMPTY_DRAFT)
   const { text, attachments } = draft
   const hasInput = text.trim() !== '' || attachments.length > 0
   const [voiceMode, setVoiceMode] = useState(false)
-  const setText = (value: string) => setDraftText(sessionId, value)
-  const draftReady = useUploads((state) => prepareDraftMessage(draft, state.tasks) !== null)
+  const setText = (value: string) => setDraftText(draftKey, value)
+  const uploadsReady = useUploads((state) =>
+    attachments.every(({ id }) => uploadedFile(state.tasks[id]) !== null)
+  )
   const streaming = useChatStore(
     (state) => sessionId !== null && Object.hasOwn(state.streaming, sessionId)
   )
@@ -92,21 +98,20 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
     () => (session ? getHistoryContext(getVisibleMessages(session)) : EMPTY_CONTEXT),
     [session]
   )
-  const incognito = useChatStore((state) => state.incognito)
   const locale = useSettings((state) => state.locale)
   const proactiveCharts = useSettings((state) => state.proactiveCharts)
-  const system = usePersonalization(() =>
-    buildSystemPrompt(CHAT_SYSTEM_PROMPT, {
-      memory: session ? (session.ephemeral ? false : (session.memorySnapshot ?? true)) : !incognito,
-      extra: proactiveCharts ? getProactiveChartSystemPrompt(locale) : undefined,
-    })
-  )
+  const personalization = usePersonalization()
+  const memory = session ? (session.ephemeral ? false : (session.memorySnapshot ?? true)) : !incognito
+  const systemTokens = useMemo(() => {
+    const extra = proactiveCharts ? getProactiveChartSystemPrompt(locale) : undefined
+    return textTokens(buildSystemPrompt(CHAT_SYSTEM_PROMPT, { memory, extra }, personalization))
+  }, [personalization, memory, proactiveCharts, locale])
   const thinking = useSettings((state) => state.thinking)
   const search = useSettings((state) => state.search)
   const generation = useSettings((state) => state.generation)
   const estimate = useMemo(
-    () => estimateContext(history, draft, system, thinking, generation.maxTokens),
-    [history, draft, system, thinking, generation.maxTokens]
+    () => estimateContext(history, draft, systemTokens, thinking, generation.maxTokens),
+    [history, draft, systemTokens, thinking, generation.maxTokens]
   )
   const rejectedDraft = matchesRejectedDraft(draft, history.rejected, {
     thinking,
@@ -164,7 +169,7 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
     if (files.length === 0 || useChatStore.getState().importingHistory || !ensureApiKey()) {
       return
     }
-    const error = addDraftFiles(sessionId, files, useSettings.getState().apiKey ?? '')
+    const error = addDraftFiles(draftKey, files, useSettings.getState().apiKey ?? '')
     if (error) {
       showToast(error)
     }
@@ -172,18 +177,18 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
   const retryFile = useCallback(
     (id: string) => {
       if (!useChatStore.getState().importingHistory && ensureApiKey()) {
-        retryDraftAttachment(sessionId, id, useSettings.getState().apiKey ?? '')
+        retryDraftAttachment(draftKey, id, useSettings.getState().apiKey ?? '')
       }
     },
-    [sessionId]
+    [draftKey]
   )
   const removeFile = useCallback(
     (id: string) => {
       if (!useChatStore.getState().importingHistory) {
-        removeDraftAttachment(sessionId, id)
+        removeDraftAttachment(draftKey, id)
       }
     },
-    [sessionId]
+    [draftKey]
   )
   const dragging = useFileDrop(acceptFiles)
 
@@ -191,7 +196,7 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
   const insertText = (inserted: string) => {
     setVoiceMode(false)
     const textarea = textareaRef.current
-    const current = getDraft(sessionId).text
+    const current = getDraft(draftKey).text
     const start = textarea?.selectionStart ?? current.length
     const end = textarea?.selectionEnd ?? current.length
     setText(current.slice(0, start) + inserted + current.slice(end))
@@ -202,7 +207,7 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
   }
   const voice = useChatVoiceInput((transcript) => {
     if (__HARMONY_APP__) {
-      const current = getDraft(sessionId).text
+      const current = getDraft(draftKey).text
       setText(current ? `${current}\n${transcript}` : transcript)
       setVoiceMode(false)
     } else {
@@ -292,7 +297,8 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
     !rejectedDraft &&
     !carrying &&
     voice.status === 'idle' &&
-    draftReady
+    hasInput &&
+    uploadsReady
 
   const carryingRef = useRef(false)
   const carryDraft = async () => {
@@ -398,16 +404,7 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
         ]
 
   const send = () => {
-    if (
-      useChatStore.getState().importingHistory ||
-      carrying ||
-      voice.status !== 'idle' ||
-      !prepareDraftMessage(getDraft(sessionId), useUploads.getState().tasks)
-    ) {
-      return
-    }
-    // 文本与上传完成态由提交动作读取最新快照，不使用上一次渲染的草稿。
-    if (!ensureApiKey() || !sendMessage(sessionId)) {
+    if (!canSend || !ensureApiKey() || !sendMessage(draftKey)) {
       return
     }
     stopReadAloud()

@@ -511,6 +511,19 @@ try {
     .getByRole('button', { name: '合并导入' })
     .click()
   await settings.getByText('没有可合并的新对话').waitFor()
+  // 模拟序列化后的会话超限，避免测试实际分配大文件。
+  await page.evaluate(() => {
+    const size = Object.getOwnPropertyDescriptor(Blob.prototype, 'size').get
+    Object.defineProperty(Blob.prototype, 'size', {
+      get() {
+        const bytes = size.call(this)
+        return this.type === 'application/json' && bytes > 100 ? 64 * 1024 * 1024 + 1 : bytes
+      },
+    })
+  })
+  await save.click()
+  await settings.getByText(/导出失败.*备份超出容量限制/).waitFor()
+  assert.equal((await log(page)).filter((e) => e.operation === 'save-file').length, 3)
   assert.deepEqual(errors, [])
   await context.close()
 

@@ -77,6 +77,13 @@ const open = async ({
           window.devicePost = post
           window.uiLog = []
           port1.onmessage = (event) => {
+            if (event.data instanceof ArrayBuffer) {
+              const length = new DataView(event.data).getUint32(0, true)
+              const header = JSON.parse(new TextDecoder().decode(event.data.slice(4, 4 + length)))
+              window.savedArchive = Array.from(new Uint8Array(event.data, 4 + length))
+              post({ id: header.id, status: 0, value: '' })
+              return
+            }
             const { id, operation, value } = JSON.parse(event.data)
             if (operation === 'window-ui') {
               window.lastWindowUi = JSON.parse(value)
@@ -838,6 +845,7 @@ try {
     await page.waitForFunction(() => document.activeElement?.tagName === 'TEXTAREA')
     await draft.fill('给我一份清单。')
     await group.getByRole('button', { name: '外屏要测试哪些窗口尺寸？' }).click()
+    await page.waitForFunction(() => document.activeElement?.tagName === 'TEXTAREA')
     await group.getByRole('button', { name: '怎么检查键盘遮挡？' }).focus()
     await page.keyboard.press('Enter')
     assert.equal(await draft.inputValue(), '给我一份清单。\n\n怎么检查键盘遮挡？')
@@ -866,18 +874,23 @@ try {
     })
     const imported = archiveChat('new-chat', '外部会话')
     const existing = archiveChat('local-chat', '本机会话')
-    const chooseArchive = async (buffer, mode) => {
-      const settings = await openSettings(page)
+    const chooseArchive = async (buffer, mode, target = page) => {
+      const settings = await openSettings(target)
       await settings.getByRole('tab', { name: '数据管理' }).click()
       await settings
         .locator('input[type=file]')
         .setInputFiles({ name: 'history.zip', mimeType: 'application/zip', buffer })
-      await page
+      await target
         .getByRole('dialog', { name: '确认导入历史对话？' })
         .getByRole('button', { name: mode })
         .click()
       return settings
     }
+    existing.messages.push({
+      ...existing.messages[0],
+      id: 2,
+      fragments: [{ type: 'REQUEST', content: '另一个版本' }],
+    })
     const initial = archive(
       [existing],
       { 'chat_sessions/local-chat_files/shared-id_sample.png': pngBytes(1) },
@@ -885,6 +898,13 @@ try {
     )
     let settings = await chooseArchive(initial, '覆盖导入')
     await settings.getByText('已导入 1 个对话').waitFor()
+    // 在空库中恢复实际导出的 ZIP，核对分支和图片原件。
+    await settings.getByRole('button', { name: '保存', exact: true }).click()
+    await page.waitForFunction(() => window.savedArchive)
+    const exported = Buffer.from(await page.evaluate(() => window.savedArchive))
+    const fresh = await open(desktop)
+    const restored = await chooseArchive(exported, '合并导入', fresh.page)
+    await restored.getByText('已导入 1 个对话').waitFor()
     await page.keyboard.press('Escape')
     await settings.waitFor({ state: 'hidden' })
     await page.getByText('本机会话', { exact: true }).click()
@@ -952,7 +972,7 @@ try {
     await settings.getByText(/导入失败/).waitFor()
     await page.keyboard.press('Escape')
     await settings.waitFor({ state: 'hidden' })
-    const saved = await page.evaluate(async () => {
+    const readHistory = (target) => target.evaluate(async () => {
       const result = (request) =>
         new Promise((resolve, reject) => {
           request.onsuccess = () => resolve(request.result)
@@ -971,16 +991,23 @@ try {
             const bytes = new Uint8Array(
               await files.find((file) => file.id === fileId).blob.arrayBuffer()
             )
-            return [session.id, session.title, session.messages[0].files[0].mimeType, bytes.at(-1)]
+            return [
+              session.id, session.title, session.messages[0].files[0].mimeType, bytes.at(-1),
+              session.messages.map((message) => message.content),
+            ]
           })
         )
       } finally {
         db.close()
       }
     })
-    assert.deepEqual(saved, [
-      ['local-chat', '本机会话', 'image/png', 1],
-      ['new-chat', '外部会话', 'image/png', 2],
+    const local = ['local-chat', '本机会话', 'image/png', 1, ['本机会话的正文', '另一个版本']]
+    assert.deepEqual(await readHistory(fresh.page), [local])
+    assert.deepEqual(fresh.errors, [])
+    await fresh.context.close()
+    assert.deepEqual(await readHistory(page), [
+      local,
+      ['new-chat', '外部会话', 'image/png', 2, ['外部会话的正文']],
     ])
     await page.getByText('外部会话', { exact: true }).click()
     await page.getByText('外部会话的正文', { exact: true }).waitFor()

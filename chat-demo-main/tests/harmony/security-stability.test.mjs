@@ -109,7 +109,7 @@ const openPage = async ({
               if (header.operation === 'save-file') {
                 window.savedFiles.push({ name: header.value, size: body.byteLength })
               }
-              post({ id: header.id, status: 0, value: '' })
+              post({ id: header.id, status: window.saveStatus ?? 0, value: '' })
               return
             }
             const { id, operation, value } = JSON.parse(event.data)
@@ -214,7 +214,12 @@ try {
       '```mermaid',
       '%%{init: {"themeCSS": "body { background-color: rgb(255, 0, 0) !important; }"}}%%',
       'flowchart LR',
-      '  A["<img/src=https://evil.invalid/a onerror=window.__xss=1>正常节点"] --> B[完成]',
+      '  A["<img/src=https://evil.invalid/a onerror=window.__xss=1>正常节点"] -->|Yes| B[完成]',
+      '  A -->|No| C[重试]',
+      '```',
+      '```mermaid',
+      'stateDiagram-v2',
+      '  First --> Second : Next',
       '```',
     ].join('\n')
 
@@ -298,7 +303,12 @@ try {
     await page.getByRole('button', { name: '发送', exact: true }).click()
 
     // Mermaid 渲染完成，且不含危险标签与全局样式注入
-    await page.locator('.md-mermaid-diagram svg').waitFor()
+    const diagrams = page.locator('.md-mermaid-diagram svg')
+    await diagrams.nth(1).waitFor()
+    const labels = await diagrams.locator('.edgeLabel').allTextContents()
+    for (const label of ['Yes', 'No', 'Next']) {
+      assert.ok(labels.some((text) => text.trim() === label), label)
+    }
     const mermaidCheck = await page.evaluate(() => {
       const svg = document.querySelector('.md-mermaid-diagram svg')
       return {
@@ -332,8 +342,21 @@ try {
     await previewDialog.waitFor({ state: 'detached' })
 
     // SVG 按普通文件卡片展示，鸿蒙端点击走原生 save-file 而非死链 window.open
-    await page.getByText('vector.svg', { exact: true }).click()
-    await page.waitForFunction(() => window.savedFiles.some((f) => f.name === 'vector.svg'))
+    const documentCard = page.getByText('vector.svg', { exact: true })
+    const saveError = page.getByText('保存失败，请重新选择位置')
+    await page.evaluate(() => { window.saveStatus = 1 })
+    await documentCard.click()
+    await page.waitForFunction(() => window.savedFiles.length === 1)
+    assert.equal(await saveError.count(), 0)
+    await page.evaluate(() => { window.saveStatus = -1 })
+    await documentCard.click()
+    await saveError.waitFor()
+    await page.evaluate(() => { window.saveStatus = 0 })
+    await documentCard.click()
+    await page.getByText('已保存到所选位置').waitFor()
+    assert.deepEqual(await page.evaluate(() => window.savedFiles.map((f) => f.name)), [
+      'vector.svg', 'vector.svg', 'vector.svg',
+    ])
     assert.equal(await page.evaluate(() => Boolean(window.__xss)), false)
     assert.deepEqual(errors, [])
     await context.close()
@@ -455,9 +478,24 @@ try {
       deviceType: '2in1',
     })
     await page.getByText('今天想聊什么？', { exact: true }).waitFor()
-    // 开启无痕对话并打开设置页
+    const input = page.locator('textarea')
+    await input.fill('普通草稿')
     await page.getByRole('button', { name: '无痕对话', exact: true }).click()
     await page.getByText('本对话不保存记录，也不使用或更新记忆。').waitFor()
+    await input.fill('private-draft')
+    await page
+      .locator('input[type=file]')
+      .first()
+      .setInputFiles({
+        name: 'private.txt',
+        mimeType: 'text/plain',
+        buffer: Buffer.from('private'),
+      })
+    await page.getByText('private.txt').first().waitFor()
+    await page.evaluate(() => window.devicePost({ type: 'share', items: [], skipped: 1 }))
+    await page.getByText('已跳过 1 项过大或无法读取的内容').waitFor()
+    assert.equal(await input.inputValue(), 'private-draft')
+    assert.equal(await page.getByRole('button', { name: '退出无痕对话' }).count(), 1)
     await page.getByRole('button', { name: '设置', exact: true }).click()
     const settings = page.getByRole('dialog', { name: '设置' })
     await settings.waitFor()
@@ -477,7 +515,36 @@ try {
     })
     await settings.waitFor({ state: 'detached' })
     await page.getByText('已填入新对话').waitFor()
-    assert.equal(await page.locator('textarea').inputValue(), '来自外部分享的段落')
+    assert.equal(await input.inputValue(), '普通草稿\n\n来自外部分享的段落')
+    assert.equal(await page.getByText('private.txt').count(), 0)
+    await page.getByRole('button', { name: '无痕对话', exact: true }).click()
+    assert.equal(await input.inputValue(), 'private-draft')
+    await page.getByText('private.txt').first().waitFor()
+    await page.getByRole('button', { name: '退出无痕对话' }).click()
+    const request = page.waitForRequest(
+      (r) => r.method() === 'POST' && r.url().endsWith('/messages')
+    )
+    await page.getByRole('button', { name: '发送', exact: true }).click()
+    const body = (await request).postData()
+    assert.match(body, /普通草稿/)
+    assert.doesNotMatch(body, /private-draft|file-1/)
+    await page.getByText('收到', { exact: true }).first().waitFor()
+    const saved = await page.evaluate(async () => {
+      const read = (request) =>
+        new Promise((resolve, reject) => {
+          request.onsuccess = () => resolve(request.result)
+          request.onerror = () => reject(request.error)
+        })
+      const db = await read(indexedDB.open('chat-demo'))
+      const tx = db.transaction(['sessions', 'files'])
+      const sessions = read(tx.objectStore('sessions').getAll())
+      const files = read(tx.objectStore('files').count())
+      db.close()
+      return { sessions: JSON.stringify(await sessions), files: await files }
+    })
+    assert.match(saved.sessions, /普通草稿/)
+    assert.doesNotMatch(saved.sessions, /private-draft|private.txt/)
+    assert.equal(saved.files, 0)
     assert.equal(await page.getByText('本对话不保存记录，也不使用或更新记忆。').count(), 0)
     assert.deepEqual(errors, [])
     await context.close()

@@ -151,6 +151,7 @@ export const zh = {
   backupUnrecognized: '无法识别文件，请选择 DeepSeek 导出的 ZIP 备份',
   backupNewerVersion: '文件版本过新，请升级后再导入',
   backupInvalidVersion: '文件版本无效，无法导入',
+  backupTooLarge: '备份超出容量限制，单个会话或图片最多 64 MiB，总计最多 2 GiB',
   backupIncomplete: '文件内容不完整，无法导入',
   backupInvalidBranches: '文件中的消息分支已损坏，无法导入',
   backupInvalidFiles: '文件中的附件数据已损坏，无法导入',

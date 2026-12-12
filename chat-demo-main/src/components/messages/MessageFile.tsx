@@ -4,9 +4,10 @@ import { useTranslate } from '../../i18n/index.js'
 import { getFileExt, useUploads } from '../../services/attachments.js'
 import { loadFile } from '../../services/chat/db.js'
 import type { FileAttachment } from '../../services/chat/types.js'
-import { saveDeviceFile, useDeviceFeatures } from '../../services/harmony.js'
+import { DeviceStatus, saveDeviceFile, useDeviceFeatures } from '../../services/harmony.js'
 import { IconPhotoErrorFill20, IconRefreshOutline16 } from '../base/icons.js'
 import { Modal } from '../base/Modal.js'
+import { showToast } from '../base/toastState.js'
 import { Tooltip } from '../base/Tooltip.js'
 import { FileCard } from '../files/FileCard.js'
 import styles from './MessageFile.module.css'
@@ -226,18 +227,16 @@ export const MessageFile = ({
     url && blob && !upload
       ? __HARMONY_APP__
         ? canDeviceSave
-          ? () => {
+          ? async () => {
               if (savingRef.current) {
                 return
               }
               savingRef.current = true
-              void blob
-                .arrayBuffer()
-                .then((data) => saveDeviceFile(file.name, data))
-                .catch(() => {})
-                .finally(() => {
-                  savingRef.current = false
-                })
+              const status = await saveDeviceFile(file.name, blob)
+              savingRef.current = false
+              if (status !== DeviceStatus.cancelled) {
+                showToast({ key: status === DeviceStatus.ok ? 'harmonySaveDone' : 'harmonySaveFailed' })
+              }
             }
           : undefined
         : () => {

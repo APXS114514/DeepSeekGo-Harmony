@@ -2,7 +2,9 @@
 
 ## 工作区
 
-- **当前版本**：源码 `1.7.1`（`versionCode: 1000025`），包名保持 `com.pocketchat.deepseek`（覆盖安装依赖）。接手时用 `git status --short` 和 `git log -1 --oneline` 查看状态。
+- **1.7.2 备份、图表和附件**　ZIP 读写共用未压缩大小限制（清单 64 KiB、其他单条 64 MiB、总量 2 GiB），导入在读目录时拦截，导出复用 Blob 大小。Mermaid 关闭流程图 HTML 标签并保留 SVG 清洗。附件保存复用系统状态，取消时静默，失败可重试。待真机验证文件选择器和大备份。
+- **1.7.2 输入与分享**　普通和无痕新对话分别使用 `null` 和 `PRIVATE_DRAFT`，发送和转移草稿沿用所属模式。输入时复用系统提示词的 Token 估算，提交时才组装附件。浏览器 `security-stability` 已验证跳过无效分享、切换模式保留草稿、普通请求和 IndexedDB 隔离，待真机验证系统分享。
+- **当前版本**：源码 `1.7.2`（`versionCode: 1000026`），包名保持 `com.pocketchat.deepseek`（覆盖安装依赖）。接手时用 `git status --short` 和 `git log -1 --oneline` 查看状态。
 - **1.7.1 审查修复与加固**：完成高/中/低危全量代码审查修复——鸿蒙原生层加固 `ShareInbox` 外部 `file://` URI 白名单与异步分块读取、`FileSaver`/`ShareOut` 零冗余分块异步写入、`Index` 的 `windowStatusChange` SysCap 守卫与 API 12–25 原生主题同步、`BackgroundReply` API 13–25 通知设置回退、`LocalSpeech`/`TextScanner`/`LocationService`/`WindowPrivacy`/`ShareOut` 资源与并发修复；前端加固 ZIP 炸弹体积与压缩比限制、来源与引用 `http:`/`https:` 校验、HTML/SVG 活跃附件下载隔离、鸿蒙应用内图片预览弹窗与文档原生保存、Mermaid `<img/...>` 与 SVG/CSS 清洗、`viewport.ts` 纵向缩放软键盘修复、`Spectrum` `-Infinity`/`NaN` 修复、`harmony.ts` 单路分发与 `AbortSignal` 支持、`memory.ts` 队列超时与版本冲突防护、`sse.ts` 中止语义、`store.ts`/`backup.ts` 持久化与无痕内存边界、朗读/录音重采样、浮层 `visualViewport` 与无障碍、顶层 `ErrorBoundary`。
 - **最近 HAP 包**（仅用户明确要求时打包当前源码；更早版本的包保存在本地 `HAPS/`，SHA-256 见 GitHub Releases 与 Git 历史）：
   - `1.7.0` 测试包：`HAPS/Deepseek-GO-1.7.0-unsigned.hap`（构建自 `ef65512`，`1000024`，SHA-256 `41268f01e4dfd9b87f636fc8713f5fc99108079af08ee7bac5a74925404b48c4`），在上一份测试包基础上统一附件入口、原生弹层提前回传结果、位置信息移至隐私并预渲染设置页签。HarmonyOS 26.0.0 SDK Release 构建跳过签名、无签名块；包内核对 `com.pocketchat.deepseek`、`1.7.0` / `1000024`、Release 非调试、最低 API 12、目标 API 26、`VIBRATE` 与 `APPROXIMATELY_LOCATION` 权限、`ohos.ability.shortcuts`、沉浸光感配置、155 个网页资源（与 `rawfile/chat/` 逐字节一致）、1024 × 1024 双图层启动器图标、欢迎页 Logo、上游许可证和图像授权声明。待用户签名安装真机实测。

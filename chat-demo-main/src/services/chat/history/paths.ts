@@ -4,6 +4,10 @@ export const MANIFEST_PATH = 'manifest.json'
 export const USER_PATH = 'user.json'
 export const INDEX_PATH = 'chat_session_index.json'
 
+/** 读写两端按未压缩字节数校验，清单 64 KiB，其他条目 64 MiB，合计 2 GiB。 */
+export const fitsArchive = (path: string, size: number, total: number) =>
+  size <= (path === MANIFEST_PATH ? 64 * 1024 : 64 * 1024 * 1024) && total <= 2 * 1024 * 1024 * 1024
+
 export const sessionPath = (sessionId: string) => `chat_sessions/${sessionId}.json`
 
 /** 会话自己的图片目录，带结尾斜杠 */
