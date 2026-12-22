@@ -30,6 +30,8 @@ import { showToast } from '../base/toastState.js'
 import { openSettings } from '../settings/settingsDialogState.js'
 import { closeMobileSider, useMobileSider } from './mobileSiderState.js'
 import { SessionItem } from './SessionItem.js'
+import { Library } from './Library.js'
+import { useOrganizer } from '../../services/chat/organizer.js'
 import { SHORTCUTS, useShortcutHint } from '../../app/shortcuts.js'
 import styles from './Sider.module.css'
 
@@ -41,7 +43,8 @@ export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
   const activeId = useChatStore((state) => state.activeId)
   const collapsedGroups = useBranchGroupState((state) => state.collapsed)
   const [now, setNow] = useState(Date.now)
-  const groups = useMemo(() => groupSessions(sessions, now, t), [sessions, now, t])
+  const pinned = useOrganizer((state) => state.pinned)
+  const groups = useMemo(() => groupSessions(sessions, now, t, pinned), [sessions, now, t, pinned])
   const [deleting, setDeleting] = useState<SessionSummary | null>(null)
   const [deletePending, setDeletePending] = useState(false)
   const promptingRef = useRef(false)
@@ -155,6 +158,7 @@ export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
       </button>
       <div className={styles.listWrap}>
         <div className={styles.list}>
+          <Library />
           {groups.map((group) => (
             <div key={group.key} className={styles.section}>
               <div className={styles.sectionHeader}>{group.label}</div>

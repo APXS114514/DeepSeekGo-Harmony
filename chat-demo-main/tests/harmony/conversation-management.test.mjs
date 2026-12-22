@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { unzipSync, zipSync, strToU8 } from 'fflate'
 import { readFile } from 'node:fs/promises'
 import { extname, join } from 'node:path'
 import { chromium, launchOptions, repoRoot } from './support.mjs'
@@ -66,6 +67,15 @@ try {
         const { port1, port2 } = new MessageChannel()
         const post = (message) => port1.postMessage(JSON.stringify(message))
         port1.onmessage = (event) => {
+          if (event.data instanceof ArrayBuffer) {
+            const length = new DataView(event.data).getUint32(0, true)
+            const header = JSON.parse(new TextDecoder().decode(event.data.slice(4, 4 + length)))
+            if (header.operation === 'save-file') {
+              window.backup = Array.from(new Uint8Array(event.data, 4 + length))
+            }
+            post({ id: header.id, status: 0, value: '' })
+            return
+          }
           const { id, operation, value } = JSON.parse(event.data)
           if (operation === 'window-ui') {
             window.lastWindowUi = JSON.parse(value)
@@ -323,11 +333,79 @@ try {
   assert.equal(await toggleBtn.getAttribute('aria-expanded'), 'true')
   await group.getByRole('button', { name: '量子计算（2）', exact: true }).waitFor()
 
+  // 撤回和重发后只应剩一份文件，历史清理只删无引用原件。
+  const localFiles = (seed = false) =>
+    page.evaluate(async (seed) => {
+      const db = await new Promise((resolve) => {
+        const req = indexedDB.open('chat-demo')
+        req.onsuccess = () => resolve(req.result)
+      })
+      const files = db.transaction('files', 'readwrite').objectStore('files')
+      if (seed) files.put({ id: 'old-orphan', blob: new Blob(['orphan']) })
+      const all = await new Promise((resolve) => {
+        const req = files.getAll()
+        req.onsuccess = () => resolve(req.result)
+      })
+      db.close()
+      return Promise.all(all.map((f) => f.blob.text()))
+    }, seed)
+  assert.deepEqual(await localFiles(), ['附件内容示例'])
+  await localFiles(true)
+  await page.getByRole('button', { name: '设置', exact: true }).click()
+  const settings = page.getByRole('dialog', { name: '设置', exact: true })
+  await settings.getByRole('tab', { name: '数据管理' }).click()
+  await settings.getByRole('button', { name: '统计', exact: true }).click()
+  await settings.getByRole('button', { name: '清理残留', exact: true }).click()
+  await settings.getByText(/无引用附件 0 B/).waitFor()
+  assert.deepEqual(await localFiles(), ['附件内容示例'])
+
+  // 自选附带文档原件、个性化。确认 Key 不入包，恢复后原件与三会话组关系均保留。
+  await settings.getByRole('switch', { name: '附带文档原件' }).click()
+  await settings.getByRole('switch', { name: '附带个性化和偏好' }).click()
+  await settings.getByRole('button', { name: '保存', exact: true }).click()
+  await page.waitForFunction(() => window.backup)
+  const data = Buffer.from(await page.evaluate(() => window.backup))
+  assert(!data.includes('test-conv-key'))
+  const entries = unzipSync(data)
+  const extra = JSON.parse(new TextDecoder().decode(entries['user.json']))
+  assert.equal(extra.profile.autoMemory, false)
+  extra.profile.responseStyle = '简洁回复'
+  extra.profile.apiKey = 'ignored-test-key'
+  entries['user.json'] = strToU8(JSON.stringify(extra))
+  const restore = async (withProfile, buffer = Buffer.from(zipSync(entries))) => {
+    await settings.locator('input[type=file]').setInputFiles({
+      name: 'backup.zip',
+      mimeType: 'application/zip',
+      buffer,
+    })
+    const confirmation = page.getByRole('dialog', { name: '确认导入历史对话？' })
+    if (withProfile) await confirmation.getByRole('switch', { name: '恢复个性化和偏好' }).click()
+    await confirmation.getByRole('button', { name: '覆盖导入' }).click()
+    await settings.getByText('已导入 3 个对话').waitFor()
+  }
+  await restore(false)
+  assert.equal(
+    await page.evaluate(() => localStorage.getItem('chat-demo:custom-instructions')),
+    null
+  )
+  await restore(true)
+  assert.equal(
+    await page.evaluate(
+      () => JSON.parse(localStorage.getItem('chat-demo:custom-instructions')).responseStyle
+    ),
+    '简洁回复'
+  )
+  assert.equal(await page.evaluate(() => localStorage.getItem('chat-demo:api-key')), null)
+  await page.reload()
+  await group.getByRole('button', { name: '量子计算（2）', exact: true }).waitFor()
+  assert.equal(await group.getByText('3', { exact: true }).count(), 1)
+  assert.deepEqual(await localFiles(), ['附件内容示例'])
+
   // 6. 普通新对话照常单独显示（不在分支组内）
   await page.getByRole('button', { name: '新对话', exact: true }).click()
   await composer.fill('普通对话问题')
   await page.getByRole('button', { name: '发送', exact: true }).click()
-  await pushStream(5, replyEvents('普通对话回答', '独立普通对话'))
+  await pushStream(0, replyEvents('普通对话回答', '独立普通对话'))
   await page.getByText('普通对话回答').waitFor()
   await page.getByRole('button', { name: '独立普通对话', exact: true }).waitFor()
   assert.equal(await group.getByRole('button', { name: '独立普通对话', exact: true }).count(), 0)
@@ -342,6 +420,7 @@ try {
   await group.getByRole('button', { name: '量子计算', exact: true }).waitFor({ state: 'detached' })
   assert.equal(await group.getByText('2', { exact: true }).count(), 1)
 
+  assert.deepEqual(await localFiles(), [])
   // 剩余 2 个分支仍在同组且可打开
   await group.getByRole('button', { name: '量子计算（1）', exact: true }).click()
   await page.getByText('分支一的回答').waitFor()
@@ -383,6 +462,84 @@ try {
   await reloadedGroup.waitFor()
   await reloadedGroup.getByRole('button', { name: '重命名后的分支', exact: true }).waitFor()
   await reloadedGroup.getByRole('button', { name: '量子计算（2）', exact: true }).waitFor()
+
+  // 8. 置顶、文件夹与收藏跨重载保留。收藏可定位至非当前版本。
+  const button = (name, root = page) => root.getByRole('button', { name, exact: true })
+  const regular = button('独立普通对话')
+  await regular.click()
+  await regular.locator('..').hover()
+  await button('更多', regular.locator('..')).click()
+  await page.getByRole('menuitem', { name: '置顶对话' }).click()
+  await page.getByText('置顶', { exact: true }).waitFor()
+  await button('收藏回答').click()
+  const hasHighlight = (locator) =>
+    locator.evaluate((el) => getComputedStyle(el).backgroundImage.includes('radial-gradient'))
+  assert(await hasHighlight(button('取消收藏')))
+  await button('重新生成').click()
+  await pushStream(0, replyEvents('## 背景\n\n猫**咪**甲\n\n## 结论\n\n猫咪乙'))
+  assert(await hasHighlight(button('回答目录')))
+  await button('回答目录').click()
+  await button('结论', page.getByRole('dialog', { name: '回答目录' })).click()
+  await button('在对话中查找').click()
+  const find = page.getByRole('search')
+  await find.getByRole('searchbox').fill('猫咪')
+  assert(await hasHighlight(find))
+  await find.getByText('1 / 2').waitFor()
+  await page.waitForFunction(() => [...CSS.highlights.get('chat-hit')][0].toString() === '猫咪')
+  await button('下一个匹配项').click()
+  await find.getByText('2 / 2').waitFor()
+  await page.waitForFunction(() =>
+    [...CSS.highlights.get('chat-hit')][0].startContainer.data.includes('猫咪乙')
+  )
+  await button('上一个匹配项').click()
+  await find.getByText('1 / 2').waitFor()
+  await button('关闭', find).click()
+  assert.equal(await page.evaluate(() => CSS.highlights.has('chat-hit')), false)
+  await button('文件夹').click()
+  const manager = page.getByRole('dialog', { name: '对话管理' })
+  assert(await hasHighlight(button('新建文件夹', manager)))
+  await manager.getByRole('checkbox', { name: '独立普通对话' }).check()
+  await manager.getByRole('checkbox', { name: '重命名后的分支' }).check()
+  await button('移动', manager).click()
+  const move = page.getByRole('dialog', { name: '移至文件夹' })
+  await move.getByRole('textbox', { name: '新文件夹名称' }).fill('学习')
+  await button('确定', move).click()
+  await move.waitFor({ state: 'detached' })
+  await button('关闭', manager).click()
+  // 导入会重排消息编号。仅依靠备份恢复文件夹、置顶、已切走的收藏版本。
+  await button('设置').click()
+  await settings.getByRole('tab', { name: '数据管理' }).click()
+  await button('保存', settings).click()
+  await page.waitForFunction(() => window.backup)
+  const organized = Buffer.from(await page.evaluate(() => window.backup))
+  await page.evaluate(() => localStorage.removeItem('chat-demo:organizer'))
+  await page.reload()
+  await button('设置').click()
+  await settings.getByRole('tab', { name: '数据管理' }).click()
+  await restore(false, organized)
+  await page.reload()
+  await page.getByText('置顶', { exact: true }).waitFor()
+  await button('收藏').click()
+  const saved = page.getByRole('dialog', { name: '收藏' })
+  await saved.getByText('普通对话回答').click()
+  await saved.waitFor({ state: 'detached' })
+  await button('取消收藏').waitFor()
+  await page.getByText('普通对话回答', { exact: true }).waitFor()
+  await button('文件夹').click()
+  await manager.getByRole('combobox').selectOption({ label: '学习' })
+  assert.equal(await manager.getByRole('checkbox').count(), 3)
+  await manager.getByRole('checkbox', { name: '全选' }).check()
+  await button('删除', manager).click()
+  await button('取消', deleteDialog).click()
+  await button('删除', manager).click()
+  await button('删除', deleteDialog).click()
+  await deleteDialog.waitFor({ state: 'detached' })
+  await button('关闭', manager).click()
+  await page.reload()
+  await button('量子计算（2）').waitFor()
+  assert.equal(await regular.count(), 0)
+  await button('收藏').click()
+  await saved.getByText(/暂无收藏/).waitFor()
 
   assert.deepEqual(runtimeErrors, [])
   console.log('conversation-management: PASS')

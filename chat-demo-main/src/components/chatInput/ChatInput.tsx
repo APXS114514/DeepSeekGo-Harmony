@@ -44,6 +44,8 @@ import {
 import { stopReadAloud } from '../../services/speech/readAloud.js'
 import {
   chooseDeviceToolsSheet,
+  DeviceStatus,
+  scanDeviceDocument,
   triggerDeviceHaptic,
   useDeviceFeatures,
 } from '../../services/harmony.js'
@@ -101,7 +103,11 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
   const locale = useSettings((state) => state.locale)
   const proactiveCharts = useSettings((state) => state.proactiveCharts)
   const personalization = usePersonalization()
-  const memory = session ? (session.ephemeral ? false : (session.memorySnapshot ?? true)) : !incognito
+  const memory = session
+    ? session.ephemeral
+      ? false
+      : (session.memorySnapshot ?? true)
+    : !incognito
   const systemTokens = useMemo(() => {
     const extra = proactiveCharts ? getProactiveChartSystemPrompt(locale) : undefined
     return textTokens(buildSystemPrompt(CHAT_SYSTEM_PROMPT, { memory, extra }, personalization))
@@ -134,6 +140,11 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
   const pendingActionSeq = useComposerAction((state) => state.seq)
   const featuresReady = useDeviceFeatures((state) => state.ready)
   const scanSupported = useDeviceFeatures((state) => state.scan)
+  const documentScan = useDeviceFeatures((state) => state.documentScan)
+  const remoteImages = useDeviceFeatures((state) => state.remoteImages)
+  const scanningDocument = useRef(false)
+  const [documentBusy, setDocumentBusy] = useState(false)
+  const [remoteBusy, setRemoteBusy] = useState(false)
   const immersiveUi = useDeviceFeatures((state) => state.immersiveUi)
   const immersiveLight = useSettings((state) => state.immersiveLight)
   const activeRef = useRef(true)
@@ -230,6 +241,7 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
   const chooseScanSource = scan.chooseSource
 
   const scanFrameRef = useRef(0)
+  const scanDocumentRef = useRef<() => Promise<void>>()
 
   useEffect(() => () => cancelAnimationFrame(scanFrameRef.current), [])
 
@@ -247,6 +259,12 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
       } else if (!voice.available) {
         showToast({ key: 'shortcutVoiceUnavailable' })
       }
+    } else if (pendingAction === 'scan-document') {
+      if (documentScan) {
+        void scanDocumentRef.current?.()
+      } else {
+        showToast({ key: 'shortcutDocumentUnavailable' })
+      }
     } else if (pendingAction === 'scan') {
       if (scanSupported) {
         cancelAnimationFrame(scanFrameRef.current)
@@ -260,6 +278,7 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
     }
   }, [
     chooseScanSource,
+    documentScan,
     featuresReady,
     hasInput,
     importingHistory,
@@ -319,7 +338,61 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
     }
   }
 
-  const hasAttachmentMenu = __HARMONY_APP__ && scanSupported
+  const hasAttachmentMenu = __HARMONY_APP__ && (scanSupported || documentScan || remoteImages)
+  const busy = scan.busy || documentBusy
+  const scanDocument = async (remote = false) => {
+    if (
+      !(remote ? remoteImages : documentScan) ||
+      scanningDocument.current ||
+      scan.isBusy() ||
+      listening ||
+      importingHistory ||
+      !ensureApiKey()
+    ) {
+      return
+    }
+    const key = useSettings.getState().apiKey
+    scanningDocument.current = true
+    setDocumentBusy(true)
+    setRemoteBusy(remote)
+    try {
+      const { status, files } = await scanDeviceDocument(
+        remote
+          ? {
+              title: t('remoteImages'),
+              hint: t('remoteImagesHint'),
+              pick: t('remoteImagesPick'),
+              accept: t('remoteImagesAccept'),
+              cancel: t('cancel'),
+            }
+          : undefined
+      )
+      if (!activeRef.current || status === DeviceStatus.cancelled) {
+        return
+      }
+      const state = useChatStore.getState()
+      const current = state.activeId === null && state.incognito ? PRIVATE_DRAFT : state.activeId
+      if (status === DeviceStatus.tooLarge) {
+        showToast({ key: remote ? 'remoteImagesTooLarge' : 'documentTooLarge' })
+      } else if (
+        status !== DeviceStatus.ok ||
+        current !== draftKey ||
+        state.importingHistory ||
+        useSettings.getState().apiKey !== key
+      ) {
+        showToast({ key: remote ? 'remoteImagesFailed' : 'documentScanFailed' })
+      } else {
+        acceptFiles(files)
+      }
+    } finally {
+      scanningDocument.current = false
+      if (activeRef.current) {
+        setDocumentBusy(false)
+        setRemoteBusy(false)
+      }
+    }
+  }
+  scanDocumentRef.current = scanDocument
   const useNativeSheet = hasAttachmentMenu && immersiveUi && immersiveLight
 
   const openFilePicker = () => {
@@ -329,7 +402,13 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
   }
 
   const openAttachmentSheet = async () => {
-    if (importingHistory || listening || sheetOpeningRef.current || scan.isBusy()) {
+    if (
+      importingHistory ||
+      listening ||
+      sheetOpeningRef.current ||
+      scanningDocument.current ||
+      scan.isBusy()
+    ) {
       return
     }
     sheetOpeningRef.current = true
@@ -342,8 +421,25 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
           title: '',
           items: [
             { key: 'upload', label: t('uploadImageOrFile'), icon: 'file' },
-            { key: 'scan-camera', label: t('harmonyScanCamera'), icon: 'camera' },
-            { key: 'scan-album', label: t('harmonyScanAlbum'), icon: 'album' },
+            ...(remoteImages
+              ? [{ key: 'remote-images', label: t('remoteImages'), icon: 'album' }]
+              : []),
+            ...(documentScan
+              ? [
+                  {
+                    key: 'scan-document',
+                    label: t('documentScan'),
+                    description: t('documentScanHint'),
+                    icon: 'camera',
+                  },
+                ]
+              : []),
+            ...(scanSupported
+              ? [
+                  { key: 'scan-camera', label: t('harmonyScanCamera'), icon: 'camera' },
+                  { key: 'scan-album', label: t('harmonyScanAlbum'), icon: 'album' },
+                ]
+              : []),
           ],
         },
       ],
@@ -356,6 +452,10 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
     setSheetOpen(false)
     if (selected === 'upload') {
       openFilePicker()
+    } else if (selected === 'scan-document') {
+      void scanDocument()
+    } else if (selected === 'remote-images') {
+      void scanDocument(true)
     } else if (selected === 'scan-camera') {
       void scan.scan('camera')
     } else if (selected === 'scan-album') {
@@ -366,22 +466,25 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
     }
   }
 
+  const textScanOptions = scanSupported
+    ? [
+        {
+          key: 'scan-camera',
+          label: t('harmonyScanCamera'),
+          icon: <IconCameraOutline16 />,
+          onSelect: () => void scan.scan('camera'),
+        },
+        {
+          key: 'scan-album',
+          label: t('harmonyScanAlbum'),
+          icon: <IconPhotoOutline16 />,
+          onSelect: () => void scan.scan('album'),
+        },
+      ]
+    : []
   const attachmentMenuOptions =
     attachmentMenuMode === 'scan'
-      ? [
-          {
-            key: 'scan-camera',
-            label: t('harmonyScanCamera'),
-            icon: <IconCameraOutline16 />,
-            onSelect: () => void scan.scan('camera'),
-          },
-          {
-            key: 'scan-album',
-            label: t('harmonyScanAlbum'),
-            icon: <IconPhotoOutline16 />,
-            onSelect: () => void scan.scan('album'),
-          },
-        ]
+      ? textScanOptions
       : [
           {
             key: 'upload',
@@ -389,18 +492,27 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
             icon: <IconPaperclipOutline16 />,
             onSelect: openFilePicker,
           },
-          {
-            key: 'scan-camera',
-            label: t('harmonyScanCamera'),
-            icon: <IconCameraOutline16 />,
-            onSelect: () => void scan.scan('camera'),
-          },
-          {
-            key: 'scan-album',
-            label: t('harmonyScanAlbum'),
-            icon: <IconPhotoOutline16 />,
-            onSelect: () => void scan.scan('album'),
-          },
+          ...(remoteImages
+            ? [
+                {
+                  key: 'remote-images',
+                  label: t('remoteImages'),
+                  icon: <IconPhotoOutline16 />,
+                  onSelect: () => void scanDocument(true),
+                },
+              ]
+            : []),
+          ...(documentScan
+            ? [
+                {
+                  key: 'scan-document',
+                  label: t('documentScan'),
+                  icon: <IconCameraOutline16 />,
+                  onSelect: () => void scanDocument(),
+                },
+              ]
+            : []),
+          ...textScanOptions,
         ]
 
   const send = () => {
@@ -609,19 +721,31 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
                   size="m"
                   tone="primary"
                   icon={
-                    scan.busy ? (
+                    busy ? (
                       <span className={styles.attachBusy} aria-hidden />
                     ) : (
                       <IconPaperclipOutline16 />
                     )
                   }
-                  tooltip={scan.busy ? t('harmonyScanBusy') : t('addAttachment')}
+                  tooltip={
+                    documentBusy
+                      ? t(remoteBusy ? 'remoteImages' : 'documentScan')
+                      : scan.busy
+                        ? t('harmonyScanBusy')
+                        : t('addAttachment')
+                  }
                   aria-expanded={open || sheetOpen || scan.choosing}
                   aria-haspopup={useNativeSheet && !open ? 'dialog' : 'menu'}
-                  aria-busy={scan.busy || undefined}
+                  aria-busy={busy || undefined}
                   disabled={importingHistory || listening}
                   onClick={() => {
-                    if (importingHistory || listening || sheetOpeningRef.current || scan.isBusy()) {
+                    if (
+                      importingHistory ||
+                      listening ||
+                      sheetOpeningRef.current ||
+                      scanningDocument.current ||
+                      scan.isBusy()
+                    ) {
                       return
                     }
                     if (open) {

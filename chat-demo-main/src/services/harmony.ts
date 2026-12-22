@@ -29,6 +29,7 @@ type WindowUi = {
 }
 
 let windowAction: ((action: WindowAction, value?: string) => void) | undefined
+let pendingSessionId = ''
 
 /** 与原生 DeviceStatus 一致；其余正数为系统错误码，-1 为通用失败。 */
 export const DeviceStatus = {
@@ -47,12 +48,20 @@ export const useDeviceFeatures = create(() => ({
   apiVoice: false,
   readAloud: false,
   share: false,
+  knockShare: false,
+  gestureShare: false,
   scan: false,
+  documentScan: false,
+  widgets: false,
+  remoteImages: false,
   immersiveScanMenu: false,
   immersiveUi: false,
   save: false,
   location: false,
   haptics: false,
+  phone: false,
+  holdingHand: false,
+  hand: 'none' as 'left' | 'right' | 'none' | 'unavailable',
   windowPrivacy: null as boolean | null,
   updatingWindowPrivacy: false,
   /** 2in1 设备，按钮提示里附带键盘快捷键 */
@@ -76,6 +85,8 @@ export type DeviceVoiceEvent =
   | { event: 'error'; code: number }
 
 let readAloudListener: ((token: string, status: number) => void) | undefined
+type ReadingCommand = 'play' | 'pause' | 'stop'
+let readingCommand: ((token: string, command: ReadingCommand) => void) | undefined
 
 let voiceListener: ((event: DeviceVoiceEvent) => void) | undefined
 
@@ -85,10 +96,12 @@ export type SharedItem =
 export type SharedContent = { items: SharedItem[]; skipped: number }
 
 const pendingShares: SharedContent[] = []
+let nearbySerial = 0
+let nearbyRequest: { token: string; ready: () => void } | undefined
 let shareListener: ((content: SharedContent) => void) | undefined
 
-export type QuickShortcutAction = 'new-chat' | 'voice' | 'scan' | 'incognito'
-const QUICK_SHORTCUTS = new Set<string>(['new-chat', 'voice', 'scan', 'incognito'])
+export type QuickShortcutAction = 'new-chat' | 'voice' | 'scan' | 'incognito' | 'scan-document'
+const QUICK_SHORTCUTS = new Set<string>(['new-chat', 'voice', 'scan', 'incognito', 'scan-document'])
 const pendingShortcuts: QuickShortcutAction[] = []
 let shortcutListener: ((action: QuickShortcutAction) => void) | undefined
 
@@ -171,7 +184,11 @@ const onWindowMessage = (event: MessageEvent<string>) => {
       ) {
         windowAction?.(message.action)
       } else if (message.action === 'open-session' && typeof message.value === 'string') {
-        windowAction?.('open-session', message.value)
+        if (windowAction) {
+          windowAction('open-session', message.value)
+        } else {
+          pendingSessionId = message.value
+        }
       } else if (
         message.action === 'shortcut' &&
         typeof message.value === 'string' &&
@@ -189,6 +206,11 @@ const onWindowMessage = (event: MessageEvent<string>) => {
       if (Number.isFinite(scale) && scale >= 0.5 && scale <= 4) {
         document.body.style.setProperty('--app-font-scale', String(scale))
       }
+    } else if (message?.type === 'holding-hand') {
+      const hand = message.hand
+      if (hand === 'left' || hand === 'right' || hand === 'none' || hand === 'unavailable') {
+        useDeviceFeatures.setState({ hand })
+      }
     } else if (message?.type === 'device-features') {
       useDeviceFeatures.setState({
         ready: true,
@@ -196,15 +218,30 @@ const onWindowMessage = (event: MessageEvent<string>) => {
         apiVoice: message.apiVoice === true,
         readAloud: message.readAloud === true,
         share: message.share === true,
+        knockShare: message.knockShare === true,
+        gestureShare: message.gestureShare === true,
         scan: message.scan === true,
+        documentScan: message.documentScan === true,
+        widgets: message.widgets === true,
+        remoteImages: message.remoteImages === true,
         immersiveScanMenu: message.immersiveScanMenu === true,
         immersiveUi: message.immersiveUi === true,
         save: message.save === true,
         location: message.location === true,
         haptics: message.haptics === true,
+        phone: message.deviceType === 'phone',
+        holdingHand: message.holdingHand === true && message.deviceType === 'phone',
         windowPrivacy: typeof message.windowPrivacy === 'boolean' ? message.windowPrivacy : null,
         keyboard: message.deviceType === '2in1',
       })
+    } else if (message?.type === 'reading-command') {
+      const { token, action } = message
+      if (
+        typeof token === 'string' &&
+        (action === 'play' || action === 'pause' || action === 'stop')
+      ) {
+        readingCommand?.(token, action)
+      }
     } else if (message?.type === 'read-aloud') {
       if (typeof message.token === 'string' && Number.isInteger(message.status)) {
         readAloudListener?.(message.token, message.status)
@@ -221,6 +258,10 @@ const onWindowMessage = (event: MessageEvent<string>) => {
         voiceListener?.({ event: message.event })
       } else if (message.event === 'error') {
         voiceListener?.({ event: 'error', code: Number(message.code) || DeviceStatus.failed })
+      }
+    } else if (message?.type === 'nearby-ready') {
+      if (nearbyRequest && message.token === nearbyRequest.token) {
+        nearbyRequest.ready()
       }
     } else if (message?.type === 'share') {
       const content = readShare(message)
@@ -281,6 +322,7 @@ const portReady = __HARMONY_APP__
         }
         rejectPendingRequests(new Error('WEB_PORT'))
         connectedPort?.close()
+        useDeviceFeatures.setState({ holdingHand: false, hand: 'none' })
         connectedPort = event.ports[0]
         connectedPort.addEventListener('message', onWindowMessage)
         connectedPort.start()
@@ -299,6 +341,11 @@ export const sendWindowUi = (state: WindowUi) => {
 
 export const bindWindowActions = (listener: (action: WindowAction, value?: string) => void) => {
   windowAction = listener
+  if (pendingSessionId) {
+    const id = pendingSessionId
+    pendingSessionId = ''
+    listener('open-session', id)
+  }
   return () => {
     windowAction = undefined
   }
@@ -318,17 +365,28 @@ const waitForPort = () =>
 type DeviceReply = { id: number; status: number; value: string }
 
 type DeviceOperation =
+  | 'widget-recents'
+  | 'nearby-cancel'
   | 'read'
   | 'save'
   | 'voice'
   | 'speak-stop'
+  | 'speak-pause'
+  | 'speak-resume'
+  | 'reading-start'
+  | 'reading-pause'
+  | 'reading-resume'
+  | 'reading-end'
   | 'scan'
   | 'scan-source'
+  | 'scan-document'
+  | 'remote-images'
   | 'native-menu'
   | 'native-confirm'
   | 'native-sheet'
   | 'location'
   | 'haptic'
+  | 'holding-hand'
   | 'reply-done'
   | 'notify-permission'
   | 'window-privacy'
@@ -341,7 +399,7 @@ const requestDevice = (
 
 /** 二进制请求：4 字节小端头长度 + JSON 头 + 内容，避免大文件转 Base64。 */
 const requestDeviceFrame = (
-  operation: 'save-file' | 'share-content' | 'speak-text',
+  operation: 'save-file' | 'share-content' | 'nearby-share' | 'speak-text',
   value: string,
   data: ArrayBuffer,
   timeout: number,
@@ -434,6 +492,12 @@ const postDevice = (operation: DeviceOperation, value: string) => {
   void waitForPort()
     .then((port) => port.postMessage(message))
     .catch(() => {})
+}
+
+export const sendWidgetRecents = (value: string) => postDevice('widget-recents', value)
+
+export const observeDeviceHand = (enable: boolean) => {
+  postDevice('holding-hand', enable ? 'on' : 'off')
 }
 
 export type HapticKind =
@@ -615,6 +679,79 @@ export const setDeviceWindowPrivacy = async (enabled: boolean): Promise<boolean>
   }
 }
 
+type RemoteImageLabels = {
+  title: string
+  hint: string
+  pick: string
+  accept: string
+  cancel: string
+}
+
+const imageExtension = (binary: string) => {
+  if (binary.startsWith('\xff\xd8\xff')) {
+    return 'jpg'
+  }
+  if (binary.startsWith('\x89PNG\r\n\x1a\n')) {
+    return 'png'
+  }
+  if (binary.startsWith('GIF87a') || binary.startsWith('GIF89a')) {
+    return 'gif'
+  }
+  if (binary.startsWith('RIFF') && binary.slice(8, 12) === 'WEBP') {
+    return 'webp'
+  }
+  throw new Error('IMAGE_FORMAT')
+}
+
+/** 一次读取整批图片，远程回传不接受 URI、文件名或非图片附件。 */
+export const scanDeviceDocument = async (
+  remote?: RemoteImageLabels
+): Promise<{ status: number; files: File[] }> => {
+  try {
+    const { status, value } = remote
+      ? await requestDevice('remote-images', JSON.stringify(remote), PICKER_TIMEOUT)
+      : await requestDevice('scan-document', undefined, PICKER_TIMEOUT)
+    if (status !== DeviceStatus.ok) {
+      return { status, files: [] }
+    }
+    const pages: unknown = JSON.parse(value)
+    if (!Array.isArray(pages) || !pages.length || pages.length > 9) {
+      throw new Error('SCAN_PAGES')
+    }
+    const stamp = Date.now()
+    let remaining = 40 * 1024 * 1024
+    const files = pages.map((page, index) => {
+      const data = remote ? page : page?.data
+      if (
+        (!remote && typeof page?.pdf !== 'boolean') ||
+        typeof data !== 'string' ||
+        !data ||
+        data.length > Math.ceil(remaining / 3) * 4
+      ) {
+        throw new Error('SCAN_DATA')
+      }
+      const binary = atob(data)
+      remaining -= binary.length
+      const pdf = !remote && page.pdf
+      if (remaining < 0 || (pdf && !binary.startsWith('%PDF-'))) {
+        throw new Error('SCAN_FORMAT')
+      }
+      const ext = pdf ? 'pdf' : imageExtension(binary)
+      const name = `${remote ? 'remote' : 'scan'}-${stamp}-${index + 1}.${ext}`
+      const bytes = new Uint8Array(binary.length)
+      for (let i = 0; i < bytes.length; i++) {
+        bytes[i] = binary.charCodeAt(i)
+      }
+      return new File([bytes], name, {
+        type: pdf ? 'application/pdf' : `image/${ext === 'jpg' ? 'jpeg' : ext}`,
+      })
+    })
+    return { status, files }
+  } catch {
+    return { status: DeviceStatus.failed, files: [] }
+  }
+}
+
 /** 用系统相机或图库取图，在本机识别文字。 */
 export const scanDeviceText = async (
   source: ScanSource
@@ -653,10 +790,16 @@ export const requestNotificationPermission = async (openSettings = false): Promi
   }
 }
 
+export const MAX_DEVICE_SAVE_BYTES = 512 * 1024 * 1024
+
 /** 由用户在系统文件管理器里选择位置并保存，返回 DeviceStatus。 */
 export const saveDeviceFile = async (name: string, blob: Blob): Promise<number> => {
+  if (blob.size > MAX_DEVICE_SAVE_BYTES) {
+    return DeviceStatus.tooLarge
+  }
   try {
-    return (await requestDeviceFrame('save-file', name, await blob.arrayBuffer(), PICKER_TIMEOUT)).status
+    return (await requestDeviceFrame('save-file', name, await blob.arrayBuffer(), PICKER_TIMEOUT))
+      .status
   } catch {
     return DeviceStatus.failed
   }
@@ -730,6 +873,38 @@ export const routeDeviceLinks = () => {
   })
 }
 
+export const shareNearby = async (
+  mode: 'knock' | 'gesture',
+  format: 'text' | 'markdown' | 'image',
+  data: ArrayBuffer,
+  signal: AbortSignal,
+  ready: () => void
+): Promise<number> => {
+  if (data.byteLength > 12 * 1024 * 1024) {
+    return DeviceStatus.tooLarge
+  }
+  if (nearbyRequest || signal.aborted || document.visibilityState !== 'visible') {
+    return DeviceStatus.cancelled
+  }
+  const token = String(++nearbySerial)
+  nearbyRequest = { token, ready }
+  try {
+    const reply = await requestDeviceFrame(
+      'nearby-share',
+      `${mode}:${format}:${token}`,
+      data,
+      75_000,
+      signal
+    )
+    return reply.status
+  } catch {
+    postDevice('nearby-cancel', token)
+    return signal.aborted ? DeviceStatus.cancelled : DeviceStatus.failed
+  } finally {
+    nearbyRequest = undefined
+  }
+}
+
 export const shareDeviceContent = async (
   format: 'text' | 'markdown' | 'image',
   data: ArrayBuffer
@@ -766,6 +941,28 @@ export const startDeviceReadAloud = async (
 }
 
 export const stopDeviceReadAloud = (token: string) => postDevice('speak-stop', token)
+
+export const setDeviceReadAloudPaused = async (token: string, paused: boolean) =>
+  (await requestDevice(paused ? 'speak-pause' : 'speak-resume', token)).status
+
+export const bindReadingSession = (token: string, onCommand: (command: ReadingCommand) => void) => {
+  const listener = (id: string, command: ReadingCommand) => {
+    if (token === id) {
+      onCommand(command)
+    }
+  }
+  readingCommand = listener
+  postDevice('reading-start', token)
+  return () => {
+    if (readingCommand === listener) {
+      readingCommand = undefined
+    }
+    postDevice('reading-end', token)
+  }
+}
+
+export const updateReadingSession = (token: string, paused: boolean) =>
+  postDevice(paused ? 'reading-pause' : 'reading-resume', token)
 
 const cleanLocationField = (value: unknown) =>
   typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, 60) : ''

@@ -18,8 +18,8 @@ import { sessionFilesDir } from './paths.js'
 
 export type LocalSession = {
   session: Session
-  /** 本会话目录下应存在的图片：ZIP 条目名 → 文件 ID */
-  images: Map<string, string>
+  /** 本会话目录下应存在的附件：ZIP 条目名 → 文件 ID */
+  originals: Map<string, string>
 }
 
 const time = (value: string) => Date.parse(value)
@@ -39,7 +39,7 @@ const toFile = (file: FileEntry): FileAttachment => ({
   name: file.file_name,
   size: file.file_size,
   isImage: file.is_image,
-  // 图片身份来自归档；原件随后从 ZIP 读取后补充具体 MIME。
+  // 附件身份来自归档；原件随后从 ZIP 读取后补充具体 MIME。
   mimeType: '',
 })
 
@@ -278,24 +278,27 @@ const buildTree = (file: SessionFile): Pick<Session, 'messages' | 'rootMessageId
   return { messages, rootMessageId: current.id }
 }
 
-/** 转换单个会话，并列出本会话目录下需要从 ZIP 读取的图片。 */
-export const toLocalSession = (file: SessionFile): LocalSession => {
+/** 转换单个会话，并列出本会话目录下需要从 ZIP 读取的附件。 */
+export const toLocalSession = (file: SessionFile, includeDocuments = false): LocalSession => {
   const session: Session = {
     id: file.id,
     // 空标题按「新对话」显示，导出时还原为 null。
     title: file.title ?? '',
     createdAt: time(file.inserted_at),
     updatedAt: time(file.updated_at),
+    ...(file.branch_group_id ? { branchGroupId: file.branch_group_id } : {}),
+    ...(file.branch_parent_id ? { branchParentId: file.branch_parent_id } : {}),
+    ...(file.branch_number ? { branchNumber: file.branch_number } : {}),
     ...buildTree(file),
   }
-  const images = new Map<string, string>()
+  const originals = new Map<string, string>()
   for (const message of file.messages) {
     for (const item of message.fragments) {
       if (item.type !== 'FILE') {
         continue
       }
       for (const entry of item.files) {
-        if (!entry.is_image) {
+        if (!entry.is_image && !includeDocuments) {
           continue
         }
         // 读取端把条目名规范为 NFC，引用也按同样规则比较。
@@ -303,16 +306,16 @@ export const toLocalSession = (file: SessionFile): LocalSession => {
         if (path === undefined) {
           continue
         }
-        // 图片只能在本会话目录下，同一条目不能对应不同文件。
+        // 附件只能在本会话目录下，同一条目不能对应不同文件。
         if (
           !path.startsWith(sessionFilesDir(file.id)) ||
-          (images.get(path) ?? entry.id) !== entry.id
+          (originals.get(path) ?? entry.id) !== entry.id
         ) {
           fail('backupInvalidFiles')
         }
-        images.set(path, entry.id)
+        originals.set(path, entry.id)
       }
     }
   }
-  return { session, images }
+  return { session, originals }
 }

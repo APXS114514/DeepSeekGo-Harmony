@@ -2,7 +2,7 @@ import { useTranslate } from '../../i18n/index.js'
 import clsx from 'clsx'
 import { memo, useLayoutEffect, useRef, useState, type Ref } from 'react'
 import { useIsMobile } from '../../app/viewport.js'
-import { IconEditOutline16, IconUndoOutline16 } from '../base/icons.js'
+import { IconEditOutline16, IconUndoOutline16, IconSearchOutline16 } from '../base/icons.js'
 import { editMessage, recallLastTurn, retryUpload } from '../../services/chat/store.js'
 import { stopReadAloud } from '../../services/speech/readAloud.js'
 import type { UserMessage as UserMessageType } from '../../services/chat/types.js'
@@ -28,6 +28,7 @@ export const UserMessage = memo(function UserMessage({
   isFirst,
   isLast,
   canRecall,
+  onFind,
   onRecalled,
   busy,
   editing,
@@ -43,6 +44,7 @@ export const UserMessage = memo(function UserMessage({
   isFirst: boolean
   isLast: boolean
   canRecall: boolean
+  onFind: () => void
   onRecalled?: () => void
   busy: boolean
   editing: boolean
@@ -135,10 +137,22 @@ export const UserMessage = memo(function UserMessage({
         </div>
       ) : (
         <>
-          {message.content ? <div className={styles.bubble}>{message.content}</div> : null}
+          {message.content ? (
+            <div data-question-text className={styles.bubble}>
+              {message.content}
+            </div>
+          ) : null}
           <div className={styles.bottom}>
-            <div className={clsx(styles.actions, isLast && styles.alwaysShow)}>
+            <div className={clsx(styles.actions, isLast && styles.alwaysShow)} data-glass="tools">
               {message.content ? <CopyButton text={message.content} /> : null}
+              {canRecall && (
+                <IconButton
+                  icon={<IconSearchOutline16 />}
+                  tooltip={t('findInChat')}
+                  tooltipPlacement="bottom"
+                  onClick={onFind}
+                />
+              )}
               <IconButton
                 icon={<IconEditOutline16 />}
                 tooltip={t('editMessage')}

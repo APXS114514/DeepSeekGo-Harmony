@@ -61,6 +61,40 @@
   overflow-clip-margin: 16px;
 }
 
+.jump {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: calc(50% - 20px);
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--dsw-alias-border-l2);
+  color: var(--dsw-alias-label-primary);
+  background-color: var(--dsw-alias-bg-layer-2);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 10%);
+  cursor: pointer;
+}
+
+:global(.harmony-app[data-hand='left']) .jump {
+  left: 4px;
+}
+
+:global(.harmony-app[data-hand='right']) .jump {
+  left: auto;
+  right: 4px;
+}
+
+:global(.harmony-app[data-hand='left']) .revealComposer {
+  justify-content: flex-start;
+}
+
+:global(.harmony-app[data-hand='right']) .revealComposer {
+  justify-content: flex-end;
+}
+
 .composerBody,
 .revealComposer {
   transition:

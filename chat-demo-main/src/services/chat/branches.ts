@@ -117,37 +117,34 @@ export const selectVersion = (original: Session, messageId: string): Session => 
   }
 }
 
-/** 移除指定父节点之下的所有子分支（用于撤回最后一轮，不留下不可达节点）。 */
-export const removeSubtreeFromParent = (original: Session, parentId: string | null): Session => {
+/** 撤回当前轮。保留兄弟提问、回答版本及其后续消息，并回到最近一个保留的版本。 */
+export const removeSelectedTurn = (original: Session, questionId: string): Session => {
   const session = normalizeSession(original)
-  if (parentId === null) {
-    return {
-      ...session,
-      rootMessageId: null,
-      messages: [],
-    }
+  const question = session.messages.find((message) => message.id === questionId)
+  if (!question) {
+    return original
   }
-  const removed = new Set<string>()
-  let added = true
-  while (added) {
-    added = false
-    for (const message of session.messages) {
-      if (
-        !removed.has(message.id) &&
-        (message.parentId === parentId || (message.parentId && removed.has(message.parentId)))
-      ) {
-        removed.add(message.id)
-        added = true
-      }
-    }
+  const answers = session.messages.filter((message) => message.parentId === questionId)
+  const answer = answers.find((message) => message.id === question.selectedChildId)
+  // 导入的消息允许在非叶子节点停留，不能把该节点后面隐藏的记录一并删除。
+  if (
+    (answers.length && !answer) ||
+    (answer && session.messages.some((m) => m.parentId === answer.id))
+  ) {
+    return original
   }
+  const preserveQuestion = answers.length > 1
+  const parent = preserveQuestion ? questionId : question.parentId
+  const kept = session.messages.filter(
+    (message) => (preserveQuestion || message.id !== questionId) && message.id !== answer?.id
+  )
+  const next = kept.filter((message) => message.parentId === parent).at(-1)?.id
   return {
     ...session,
-    messages: session.messages
-      .filter((message) => !removed.has(message.id))
-      .map((message) =>
-        message.id === parentId ? { ...message, selectedChildId: undefined } : message
-      ),
+    rootMessageId: parent === null ? (next ?? null) : session.rootMessageId,
+    messages: kept.map((message) =>
+      message.id === parent ? { ...message, selectedChildId: next } : message
+    ),
   }
 }
 

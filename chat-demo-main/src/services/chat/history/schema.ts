@@ -238,7 +238,7 @@ const message: Read<ChatMessage> = (value) => {
 const sessionId: Read<string> = safeIdentifier
 
 /** 版本号用于校验归档格式兼容性；字段结构由各字段的校验函数保证。 */
-export const checkManifest = (value: unknown): void => {
+export const checkManifest = (value: unknown): boolean => {
   const version = record(value).export_format_version
   if (typeof version === 'number' && version > EXPORT_FORMAT_VERSION) {
     fail('backupNewerVersion')
@@ -246,6 +246,7 @@ export const checkManifest = (value: unknown): void => {
   if (version !== EXPORT_FORMAT_VERSION) {
     fail('backupInvalidVersion')
   }
+  return record(value).deepseek_go === 1
 }
 
 export const readSessionIndex: Read<SessionIndexEntry[]> = list((value) => {
@@ -253,7 +254,7 @@ export const readSessionIndex: Read<SessionIndexEntry[]> = list((value) => {
   return {
     id: sessionId(item.id),
     title: nullable(string)(item.title),
-    pinned: false,
+    pinned: item.pinned === true,
     message_count: count(item.message_count),
     inserted_at: time(item.inserted_at),
     updated_at: time(item.updated_at),
@@ -265,7 +266,14 @@ export const readSessionFile: Read<SessionFile> = (value) => {
   return {
     id: sessionId(item.id),
     title: nullable(string)(item.title),
-    pinned: false,
+    pinned: item.pinned === true,
+    ...('branch_group_id' in item ? { branch_group_id: sessionId(item.branch_group_id) } : {}),
+    ...('branch_parent_id' in item ? { branch_parent_id: sessionId(item.branch_parent_id) } : {}),
+    ...('branch_number' in item
+      ? { branch_number: Math.min(0xffffffff, count(item.branch_number)) }
+      : {}),
+    ...('folder' in item ? { folder: string(item.folder) } : {}),
+    ...('favorites' in item ? { favorites: list(count)(item.favorites) } : {}),
     current_message_id: count(item.current_message_id),
     inserted_at: time(item.inserted_at),
     updated_at: time(item.updated_at),

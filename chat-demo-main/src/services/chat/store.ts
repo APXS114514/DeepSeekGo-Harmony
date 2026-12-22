@@ -25,10 +25,11 @@ import {
   extractPathUpTo,
   getVisibleMessages,
   normalizeSession,
-  removeSubtreeFromParent,
+  removeSelectedTurn,
   selectVersion,
 } from './branches.js'
 import * as db from './db.js'
+import { removeOrganizerSessions, pruneFavorites, restoreOrganizer } from './organizer.js'
 import {
   clearAllDrafts,
   clearDraft,
@@ -463,7 +464,7 @@ const waitForIdle = (sessionId?: string) =>
  * 先写入暂存，再原子合并或替换历史。替换前结束生成并释放旧会话状态。
  */
 export const updateHistory = async (
-  write: () => Promise<void>,
+  write: () => Promise<undefined | ((summaries: SessionSummary[], mode: HistoryImportMode) => void)>,
   mode: HistoryImportMode
 ): Promise<number> => {
   if (get().importingHistory) {
@@ -490,14 +491,20 @@ export const updateHistory = async (
     }
     await db.clearStaging()
     let summaries: SessionSummary[]
+    let onCommitted: Awaited<ReturnType<typeof write>>
     try {
-      await write()
+      onCommitted = await write()
       const { sessions, sessionCache } = get()
       const existingIds = new Set([...sessions.map(({ id }) => id), ...Object.keys(sessionCache)])
       summaries = await db.commitStaging(mode, existingIds)
     } catch (error) {
       await db.clearStaging().catch(db.reportStorageError('clear unfinished history replacement'))
       throw error
+    }
+    if (onCommitted) {
+      onCommitted(summaries, mode)
+    } else if (mode === 'replace') {
+      restoreOrganizer({ pinned: [], folders: [], assigned: {}, favorites: {} }, mode)
     }
     if (mode === 'merge') {
       set((state) => ({ sessions: sortSessions([...state.sessions, ...summaries]) }))
@@ -685,9 +692,7 @@ export const renameSession = (id: string, title: string) => {
         session.id === id ? { ...session, title } : session
       ),
     }))
-    void trackPersist(
-      db.renameSession(id, title).catch(db.reportStorageError('rename session'))
-    )
+    void trackPersist(db.renameSession(id, title).catch(db.reportStorageError('rename session')))
   }
 }
 
@@ -723,6 +728,7 @@ const removeSessionData = async (id: string): Promise<boolean> => {
     unsavedSessions.delete(id)
     pendingFiles.delete(id)
     clearDraft(id)
+    removeOrganizerSessions([id])
     set((state) => ({
       sessions: state.sessions.filter((session) => session.id !== id),
       sessionCache: Object.fromEntries(
@@ -792,7 +798,6 @@ export const recallLastTurn = async (
     if (question?.role !== 'user') {
       return { ok: false }
     }
-    const parentId = path[questionIndex - 1]?.id ?? null
     const loadedFiles = (
       await Promise.all(
         question.files.map(async (metadata) => {
@@ -818,13 +823,20 @@ export const recallLastTurn = async (
     if (!apiKey && loadedFiles.some(({ metadata }) => !metadata.serverId)) {
       return { ok: false }
     }
+    const remaining = removeSelectedTurn(latest, question.id)
+    if (remaining === latest) {
+      return { ok: false }
+    }
     const recalledDraft = makeMessageDraft(question.content, loadedFiles, apiKey ?? '')
-    updateSession(sessionId, (session) => ({
-      ...removeSubtreeFromParent(session, parentId),
-      updatedAt: Date.now(),
-    }))
+    updateSession(sessionId, () => ({ ...remaining, updatedAt: Date.now() }))
+    if (!latest.ephemeral) {
+      pruneFavorites(remaining)
+    }
     if (latest.ephemeral && question.files.length > 0) {
-      const removedIds = question.files.map((file) => file.id)
+      const kept = new Set(
+        remaining.messages.flatMap((m) => (m.role === 'user' ? m.files.map((f) => f.id) : []))
+      )
+      const removedIds = question.files.map((file) => file.id).filter((id) => !kept.has(id))
       db.forgetFilesInMemory(removedIds)
       for (const fileId of removedIds) {
         cancelUpload(fileId)
@@ -1000,7 +1012,11 @@ export const sendMessage = (key: DraftKey) => {
 
 /** 重新生成当前路径上的回答：在原问题下新增版本，不覆盖旧回答和后续对话。 */
 export const regenerateReply = (sessionId: string, messageId?: string) => {
-  if (get().importingHistory || deletingSessions.has(sessionId) || recallingSessions.has(sessionId)) {
+  if (
+    get().importingHistory ||
+    deletingSessions.has(sessionId) ||
+    recallingSessions.has(sessionId)
+  ) {
     return
   }
   const session = getSession(sessionId)
@@ -1026,7 +1042,11 @@ export const regenerateReply = (sessionId: string, messageId?: string) => {
 
 /** 编辑提问后新增同父版本，保留原文件；旧问题的所有回答与后续对话仍可切回。 */
 export const editMessage = (sessionId: string, messageId: string, content: string): boolean => {
-  if (get().importingHistory || deletingSessions.has(sessionId) || recallingSessions.has(sessionId)) {
+  if (
+    get().importingHistory ||
+    deletingSessions.has(sessionId) ||
+    recallingSessions.has(sessionId)
+  ) {
     return false
   }
   const session = getSession(sessionId)
@@ -1057,8 +1077,62 @@ export const editMessage = (sessionId: string, messageId: string, content: strin
   return true
 }
 
+/** 收藏可能指向已切走的提问或回答版本。一次选中从根到收藏的路径，保留其他版本。 */
+export const revealFavorite = async (sessionId: string, messageId: string): Promise<boolean> => {
+  if (get().importingHistory) {
+    return false
+  }
+  const epoch = historyEpoch
+  await ensureSessionLoaded(sessionId)
+  const session = getSession(sessionId)
+  if (
+    !session ||
+    session.ephemeral ||
+    epoch !== historyEpoch ||
+    get().importingHistory ||
+    deletingSessions.has(sessionId) ||
+    recallingSessions.has(sessionId)
+  ) {
+    return false
+  }
+  if (getVisibleMessages(session).some((item) => item.id === messageId)) {
+    return true
+  }
+  if (getStreamController(sessionId)) {
+    return false
+  }
+  const tree = normalizeSession(session)
+  const byId = new Map(tree.messages.map((item) => [item.id, item]))
+  const children = new Map<string, string>()
+  let current = byId.get(messageId)
+  while (current?.parentId) {
+    if (children.has(current.parentId)) {
+      return false
+    }
+    children.set(current.parentId, current.id)
+    current = byId.get(current.parentId)
+  }
+  if (!current) {
+    return false
+  }
+  const rootMessageId = current.id
+  updateSession(sessionId, () => ({
+    ...tree,
+    rootMessageId,
+    messages: tree.messages.map((item) =>
+      children.has(item.id) ? { ...item, selectedChildId: children.get(item.id) } : item
+    ),
+  }))
+  persist(sessionId)
+  return true
+}
+
 export const selectMessageVersion = (sessionId: string, messageId: string) => {
-  if (get().importingHistory || deletingSessions.has(sessionId) || recallingSessions.has(sessionId)) {
+  if (
+    get().importingHistory ||
+    deletingSessions.has(sessionId) ||
+    recallingSessions.has(sessionId)
+  ) {
     return
   }
   if (getStreamController(sessionId)) {
@@ -1070,7 +1144,11 @@ export const selectMessageVersion = (sessionId: string, messageId: string) => {
 
 /** 继续最后一条未完成的回答：保留原消息与开关，仅将新流的内容追加到原块之后。 */
 export const continueReply = (sessionId: string, messageId: string) => {
-  if (get().importingHistory || deletingSessions.has(sessionId) || recallingSessions.has(sessionId)) {
+  if (
+    get().importingHistory ||
+    deletingSessions.has(sessionId) ||
+    recallingSessions.has(sessionId)
+  ) {
     return
   }
   const session = getSession(sessionId)
@@ -1442,7 +1520,14 @@ const suggestQuestions = (sessionId: string, question: string, reply: AssistantM
       controller.abort()
     }
   })
-  void requestSuggestedQuestions(apiKey, locale, question, answer, controller.signal)
+  void requestSuggestedQuestions(
+    apiKey,
+    locale,
+    question,
+    answer,
+    controller.signal,
+    !getSession(sessionId)?.ephemeral
+  )
     .then((questions) => {
       const latest = currentReply()
       if (!controller.signal.aborted && latest && questions.length > 0) {
@@ -1591,7 +1676,8 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
             tools: serverTools(effectiveSearch, readLinks && model === FLASH_MODEL),
             ...(titleRequests.has(controller) ? { title: { enabled: true } } : {}),
           },
-          controller.signal
+          controller.signal,
+          !initialSession?.ephemeral
         )
         const blockIndexes = new Map<number, number>()
         let firstTextHapticSent = false

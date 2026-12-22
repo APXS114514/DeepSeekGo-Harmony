@@ -5,9 +5,12 @@ import { classifyApiError } from '../api/errors.js'
 import { synthesize, TTS_SAMPLE_RATE } from '../api/speech.js'
 import {
   bindDeviceReadAloud,
+  bindReadingSession,
   DeviceStatus,
+  setDeviceReadAloudPaused,
   startDeviceReadAloud,
   stopDeviceReadAloud,
+  updateReadingSession,
   useDeviceFeatures,
 } from '../harmony.js'
 import { plainAnswer } from '../markdown/plainText.js'
@@ -16,9 +19,9 @@ import { useSettings } from '../settings.js'
 /**
  * 朗读：同一时间只读一条回复。
  * 请求 TTS 的裸 PCM 流，边收边用 AudioContext 按顺序排程播放，首帧到达即出声。
- * 状态：loading（已请求、未出声）→ playing → 结束回到 idle。
+ * 本机引擎按短句恢复，API 朗读通过挂起 AudioContext 在原位置恢复。
  */
-export type ReadAloudStatus = 'idle' | 'loading' | 'playing'
+export type ReadAloudStatus = 'idle' | 'loading' | 'playing' | 'paused'
 
 type ReadAloudState = {
   /** 正在朗读的回复 id */
@@ -31,8 +34,16 @@ export const useReadAloud = create<ReadAloudState>(() => ({ messageId: null, sta
 /** 首帧前多缓冲一点，减少网络抖动造成的断续 */
 const START_DELAY = 0.1
 
-let current: { controller: AbortController; context?: AudioContext; unbind?: () => void } | null =
-  null
+type Reading = {
+  controller: AbortController
+  token: string
+  onError: (error: unknown) => void
+  context?: AudioContext
+  unbind?: () => void
+  releaseSession?: () => void
+  controls?: Promise<void>
+}
+let current: Reading | null = null
 let serial = 0
 
 const finish = (controller: AbortController) => {
@@ -41,6 +52,7 @@ const finish = (controller: AbortController) => {
   }
   void current.context?.close().catch(() => {})
   current.unbind?.()
+  current.releaseSession?.()
   current = null
   useReadAloud.setState({ messageId: null, status: 'idle' })
 }
@@ -52,6 +64,64 @@ export const stopReadAloud = () => {
     controller.abort()
     finish(controller)
   }
+}
+
+/** 只在实际开始播放后接入系统播控。切换回答后忽略旧会话的命令和异步结果。 */
+const started = (controller: AbortController) => {
+  const reading = current
+  if (reading?.controller !== controller) {
+    return
+  }
+  if (__HARMONY_APP__) {
+    reading.releaseSession = bindReadingSession(reading.token, (command) => {
+      if (current !== reading) {
+        return
+      }
+      if (command === 'stop') {
+        stopReadAloud()
+      } else {
+        setReadAloudPaused(command === 'pause')
+      }
+    })
+  }
+  useReadAloud.setState({ status: 'playing' })
+}
+
+export const setReadAloudPaused = (paused: boolean) => {
+  const reading = current
+  if (!reading) {
+    return
+  }
+  reading.controls = (reading.controls ?? Promise.resolve()).then(async () => {
+    const { status } = useReadAloud.getState()
+    if (reading !== current || status !== (paused ? 'playing' : 'paused')) {
+      return
+    }
+    try {
+      if (reading.context) {
+        if (paused) {
+          await reading.context.suspend()
+        } else {
+          await reading.context.resume()
+        }
+      } else if ((await setDeviceReadAloudPaused(reading.token, paused)) !== DeviceStatus.ok) {
+        throw new Error('Local playback control failed')
+      }
+      if (reading !== current) {
+        return
+      }
+      if (__HARMONY_APP__) {
+        updateReadingSession(reading.token, paused)
+      }
+      useReadAloud.setState({ status: paused ? 'paused' : 'playing' })
+    } catch (error) {
+      if (reading !== current) {
+        return
+      }
+      stopReadAloud()
+      reading.onError(reading.context ? error : 'local-failed')
+    }
+  })
 }
 
 /** 16-bit 小端 PCM 转成 Float32；奇数字节留到下一段 */
@@ -111,7 +181,7 @@ export const toggleReadAloud = (
   }
   const controller = new AbortController()
   const context = new AudioContext({ sampleRate: TTS_SAMPLE_RATE })
-  current = { controller, context }
+  current = { controller, context, token: String(++serial), onError }
   useReadAloud.setState({ messageId, status: 'loading' })
 
   void (async () => {
@@ -167,7 +237,7 @@ export const toggleReadAloud = (
         nextTime += buffer.duration
         scheduled = true
         if (useReadAloud.getState().status === 'loading') {
-          useReadAloud.setState({ status: 'playing' })
+          started(controller)
         }
       }
       streamDone = true
@@ -215,14 +285,14 @@ const readLocally = (messageId: string, text: string, onError: (error: unknown) 
     }
   })
   controller.signal.addEventListener('abort', () => stopDeviceReadAloud(token), { once: true })
-  current = { controller, unbind }
+  current = { controller, unbind, token, onError }
   useReadAloud.setState({ messageId, status: 'loading' })
   void (async () => {
     try {
       const status = await startDeviceReadAloud(token, plainAnswer(text), controller.signal)
       if (current?.controller === controller) {
         if (status === DeviceStatus.ok) {
-          useReadAloud.setState({ status: 'playing' })
+          started(controller)
         } else {
           complete(status)
         }

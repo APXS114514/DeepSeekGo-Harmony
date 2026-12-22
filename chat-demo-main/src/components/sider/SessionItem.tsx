@@ -18,6 +18,9 @@ import { Menu } from '../base/Menu.js'
 import { closeMobileSider } from './mobileSiderState.js'
 import { useBackLayer } from '../../services/backStack.js'
 import styles from './SessionItem.module.css'
+import { togglePin, useOrganizer } from '../../services/chat/organizer.js'
+import { OrganizerIcon } from '../base/OrganizerIcon.js'
+import { MoveDialog } from './Library.js'
 
 export const SessionItem = memo(function SessionItem({
   session,
@@ -30,6 +33,8 @@ export const SessionItem = memo(function SessionItem({
 }) {
   const t = useTranslate()
   const [editing, setEditing] = useState(false)
+  const [moving, setMoving] = useState(false)
+  const pinned = useOrganizer((state) => state.pinned.includes(session.id))
   const [preparingShare, setPreparingShare] = useState(false)
   const sharing = useDeviceFeatures((state) => state.share)
   const generating = useChatStore((state) => Object.hasOwn(state.streaming, session.id))
@@ -80,9 +85,11 @@ export const SessionItem = memo(function SessionItem({
       }}
     >
       <button type="button" className={styles.title} aria-current={active ? 'true' : undefined}>
+        {pinned ? <OrganizerIcon name="pin" filled /> : null}
         {displayTitle}
       </button>
       <div className={styles.action} onClick={(event) => event.stopPropagation()}>
+        {moving ? <MoveDialog selected={[session.id]} close={() => setMoving(false)} /> : null}
         <Menu
           controlRef={menuRef}
           nativeTitle={displayTitle}
@@ -93,6 +100,18 @@ export const SessionItem = memo(function SessionItem({
               icon: <IconEditOutline16 />,
               nativeIcon: 'rename',
               onSelect: () => setEditing(true),
+            },
+            {
+              key: 'pin',
+              label: t(pinned ? 'unpinChat' : 'pinChat'),
+              icon: <OrganizerIcon name="pin" filled={pinned} />,
+              onSelect: () => togglePin(session.id),
+            },
+            {
+              key: 'move',
+              label: t('moveToFolder'),
+              icon: <OrganizerIcon name="folder" />,
+              onSelect: () => setMoving(true),
             },
             ...(__HARMONY_APP__ && sharing && !generating && !preparingShare
               ? [

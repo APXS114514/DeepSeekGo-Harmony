@@ -166,6 +166,26 @@ const savePersonas = () => {
   })
 }
 
+/** 仅显式恢复本地个性化备份时使用。写入字段与正常初始化共用长度和数量限制。 */
+export const restorePersonalization = (data: Record<string, unknown>) => {
+  const personaCards = readPersonaCards(data.personaCards)
+  memoryRevision++
+  usePersonalization.setState({
+    aboutUser: clip(data.aboutUser, MAX_INSTRUCTION_LENGTH),
+    responseStyle: clip(data.responseStyle, MAX_INSTRUCTION_LENGTH),
+    instructionsEnabled: data.instructionsEnabled === true,
+    memoryEnabled: data.memoryEnabled === true,
+    autoMemory: data.autoMemory === true,
+    memories: readMemories(data.memories),
+    personaCardsEnabled: data.personaCardsEnabled === true,
+    personaCards,
+    activePersonaId: personaCards.find(({ id }) => id === data.activePersonaId)?.id ?? null,
+  })
+  saveInstructions()
+  saveMemory()
+  savePersonas()
+}
+
 export const setPersonaCardsEnabled = (personaCardsEnabled: boolean) => {
   usePersonalization.setState({ personaCardsEnabled })
   savePersonas()

@@ -12,6 +12,19 @@ const moduleJson = JSON.parse(
   await readFile(join(repoRoot, 'harmony/entry/src/main/module.json5'), 'utf8')
 )
 const ability = moduleJson.module.abilities.find((item) => item.name === 'EntryAbility')
+const form = moduleJson.module.extensionAbilities.find((item) => item.name === 'ChatFormAbility')
+assert.equal(form?.type, 'form')
+assert(form.metadata.some((item) => item.resource === '$profile:chat_forms'))
+const { forms } = JSON.parse(
+  await readFile(
+    join(repoRoot, 'harmony/entry/src/main/resources/base/profile/chat_forms.json'),
+    'utf8'
+  )
+)
+assert.deepEqual(forms[0].supportDimensions, ['2*2', '2*4'])
+assert.equal(forms[0].enableBlurBackground, true)
+const cardView = await readFile(join(repoRoot, 'harmony/entry/src/main', forms[0].src), 'utf8')
+assert.match(cardView, /\.backgroundColor\(Color\.Transparent\)/)
 assert(
   ability?.metadata?.some(
     (item) =>
@@ -94,11 +107,21 @@ try {
           () => {
             const { port1, port2 } = new MessageChannel()
             const post = (message) => port1.postMessage(JSON.stringify(message))
+            window.postToApp = post
+            window.scans = 0
             window.triggerShortcut = (action) =>
               post({ type: 'window-action', action: 'shortcut', value: action })
             port1.onmessage = (event) => {
-              const { id, operation } = JSON.parse(event.data)
+              const { id, operation, value } = JSON.parse(event.data)
+              if (operation === 'widget-recents') {
+                window.recents = JSON.parse(value)
+              }
+              if (operation === 'scan-document') {
+                window.scans++
+                post({ id, status: 1, value: '' })
+              }
               if (operation === 'window-ui') {
+                window.headerTitle = JSON.parse(value).title
                 post({
                   type: 'window-layout',
                   insets: { top: 0, right: 0, bottom: 0, left: 0 },
@@ -124,6 +147,8 @@ try {
               readAloud: false,
               share: false,
               scan: deviceFeatures.scan,
+              widgets: deviceFeatures.widgets,
+              documentScan: deviceFeatures.documentScan,
               immersiveScanMenu: false,
               save: true,
               location: false,
@@ -131,7 +156,13 @@ try {
               windowPrivacy: false,
               deviceType: 'phone',
             })
-            if (initialShortcut) {
+            if (sessionStorage.getItem('openSession')) {
+              post({
+                type: 'window-action',
+                action: 'open-session',
+                value: sessionStorage.getItem('openSession'),
+              })
+            } else if (initialShortcut) {
               post({ type: 'window-action', action: 'shortcut', value: initialShortcut })
             }
           },
@@ -191,6 +222,80 @@ try {
     await page.getByText('当前设备暂不支持语音输入').waitFor()
     await page.evaluate(() => window.triggerShortcut('scan'))
     await page.getByText('当前设备暂不支持识别图片文字').waitFor()
+    await page.evaluate(() => window.triggerShortcut('scan-document'))
+    await page.getByText('当前设备暂不支持扫描文档').waitFor()
+    await context.close()
+  }
+
+  // 7. 卡片冷启动、热启动均复用本机扫描文档流程。
+  {
+    const context = await createContext('scan-document', { documentScan: true })
+    const page = await context.newPage()
+    page.setDefaultTimeout(7000)
+    await page.goto(origin + '/index.html')
+    await page.waitForFunction(() => window.scans === 1)
+    await page.evaluate(() => window.triggerShortcut('scan-document'))
+    await page.waitForFunction(() => window.scans === 2)
+    await context.close()
+  }
+
+  // 8. 卡片仅接收最近三个普通会话。冷启动按 ID 打开、丢失后不回退到其他会话。
+  {
+    const context = await createContext(null, { widgets: true })
+    const page = await context.newPage()
+    page.setDefaultTimeout(7000)
+    await page.goto(origin + '/index.html')
+    await page.waitForFunction(() => window.recents?.length === 0)
+    await page.evaluate(
+      () =>
+        new Promise((resolve, reject) => {
+          sessionStorage.setItem('openSession', 'card-2')
+          const request = indexedDB.open('chat-demo')
+          request.onerror = () => reject(request.error)
+          request.onsuccess = () => {
+            const db = request.result
+            const tx = db.transaction(['sessions', 'sessionSummaries'], 'readwrite')
+            tx.oncomplete = () => {
+              db.close()
+              resolve()
+            }
+            tx.onerror = () => reject(tx.error)
+            for (let i = 1; i <= 4; i++) {
+              const summary = { id: 'card-' + i, title: '普通对话' + i, createdAt: i, updatedAt: i }
+              tx.objectStore('sessions').put({ ...summary, messages: [] })
+              tx.objectStore('sessionSummaries').put({ ...summary, fileIds: [] })
+            }
+          }
+        })
+    )
+    await page.reload()
+    await page.waitForFunction(() => window.headerTitle === '普通对话2')
+    assert.deepEqual(await page.evaluate(() => window.recents), [
+      { id: 'card-4', title: '' },
+      { id: 'card-3', title: '' },
+      { id: 'card-2', title: '' },
+    ])
+    await page.evaluate(() =>
+      window.postToApp({ type: 'window-action', action: 'open-session', value: 'deleted' })
+    )
+    await page.getByText('此对话已不存在').waitFor()
+    assert.equal(await page.evaluate(() => window.headerTitle), '普通对话2')
+    await page.evaluate(() => window.postToApp({ type: 'window-action', action: 'sidebar' }))
+    await page.getByRole('button', { name: '设置', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: '设置' })
+    await dialog.getByRole('tab', { name: '隐私' }).click()
+    const toggle = dialog.getByRole('switch', { name: '在桌面卡片显示对话标题' })
+    assert.equal(await toggle.isChecked(), false)
+    await toggle.click()
+    await page.waitForFunction(() => window.recents?.[0]?.title === '普通对话4')
+    await page.reload()
+    await page.waitForFunction(() => window.recents?.[0]?.title === '普通对话4')
+    await page.evaluate(() =>
+      window.postToApp({ type: 'device-features', widgets: true, windowPrivacy: true })
+    )
+    await page.waitForFunction(
+      () => window.recents.length === 3 && window.recents.every((item) => item.title === '')
+    )
     await context.close()
   }
 

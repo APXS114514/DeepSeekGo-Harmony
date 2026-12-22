@@ -8,6 +8,9 @@ import { WebMicrophonePermission } from '../services/Microphone';
 import { OPEN_SESSION_KEY } from '../services/BackgroundReply';
 import { extractShortcutAction, SHORTCUT_KEY } from '../services/QuickShortcut';
 import { ShareInbox } from '../services/ShareInbox';
+import { ScanDocumentView } from '../services/DocumentScan';
+import { RemoteLabels, RemotePickerView, RemoteResult } from '../services/RemoteImages';
+import { DeviceStatus } from '../services/DeviceStatus';
 import { ScanSourceDialog, ScanSourceLabels } from '../services/ScanSourceMenu';
 import {
   NativeConfirmDialog,
@@ -76,6 +79,11 @@ struct Index {
   private cancelNativeMenu?: () => void;
   private cancelNativeConfirm?: () => void;
   @State private toolsSheetOpen: boolean = false;
+  @State private documentOpen: boolean = false;
+  private resolveDocument?: (uris: string[] | null) => void;
+  @State private remoteLabels: RemoteLabels | null = null;
+  private resolveRemote?: (result: RemoteResult) => void;
+  private remoteTimer: number = -1;
   @State private toolsSheetPayload: NativeSheetPayload = { title: '', sections: [], cancel: '' };
   private toolsSheetSelected: string = '';
   private toolsSheetAppeared: boolean = false;
@@ -107,12 +115,14 @@ struct Index {
     } catch {
       this.observeFold = false;
     }
-    void this.loadHeaderMaterial();
+    this.loadHeaderMaterial();
     this.bridge = new DeviceBridge(
       context,
       WindowPrivacy.instance,
       {
         scanSource: (labels) => this.presentScanSource(labels),
+        scanDocument: () => this.presentDocument(),
+        remoteImages: (labels) => this.presentRemote(labels),
         menu: (payload) => this.presentNativeMenu(payload),
         confirm: (payload) => this.presentNativeConfirm(payload),
         sheet: (payload) => this.presentToolsSheet(payload)
@@ -150,23 +160,22 @@ struct Index {
     });
   }
 
-  private async loadHeaderMaterial(): Promise<void> {
-    try {
-      if (deviceInfo.sdkApiVersion < 26) {
-        return;
-      }
-      if (deviceInfo.apiAvailable('26.0.0')) {
-        const material = await import('../window/ImmersiveMaterial');
-        if (!this.disposed) {
+  private loadHeaderMaterial(): void {
+    if (deviceInfo.sdkApiVersion >= 26) {
+      import('../window/ImmersiveMaterial').then((material) => {
+        if (this.disposed) {
+          return;
+        }
+        if (deviceInfo.apiAvailable('26.0.0')) {
           const modifier = material.createHeaderMaterial();
           if (modifier) {
             this.glassTitleOptions = material.transparentTitleBar();
             this.headerMaterial = modifier;
           }
         }
-      }
-    } catch {
-      hilog.warn(0x0000, 'PocketChat', 'Cannot prepare immersive chat header');
+      }).catch(() => {
+        hilog.warn(0x0000, 'PocketChat', 'Cannot prepare immersive chat header');
+      });
     }
   }
 
@@ -226,6 +235,14 @@ struct Index {
 
   /** 网页有打开的菜单、弹窗、面板、抽屉或编辑时，返回手势只关闭最上面一层；否则交给系统。 */
   onBackPress(): boolean {
+    if (this.remoteLabels) {
+      this.finishRemote();
+      return true;
+    }
+    if (this.documentOpen) {
+      this.finishDocument(null);
+      return true;
+    }
     if (this.windowUi.canGoBack && this.devicePort) {
       this.sendWebMessage('{"type":"window-action","action":"back"}');
       return true;
@@ -235,7 +252,7 @@ struct Index {
 
   onPageHide(): void {
     this.bridge?.setForeground(false);
-    this.bridge?.interrupt();
+    this.bridge?.interruptVoice();
     this.updateWebActivity(false);
   }
 
@@ -421,6 +438,8 @@ struct Index {
   }
 
   private closeDevicePort(): void {
+    this.finishRemote();
+    this.finishDocument(null);
     this.bridge?.interrupt();
     if (this.devicePort) {
       try {
@@ -436,12 +455,18 @@ struct Index {
 
   aboutToDisappear(): void {
     this.disposed = true;
+    // 取消回调会同步清空成员，先保留控制器，结算后再显式关闭。
+    const dialogs = [this.scanSourceDialog, this.nativeMenuDialog, this.nativeConfirmDialog];
     this.cancelScanSource?.();
     this.cancelNativeMenu?.();
     this.cancelNativeConfirm?.();
-    this.scanSourceDialog?.close();
-    this.nativeMenuDialog?.close();
-    this.nativeConfirmDialog?.close();
+    for (const dialog of dialogs) {
+      try {
+        dialog?.close();
+      } catch {
+        // 窗口可能已经被系统销毁，继续释放其余控制器。
+      }
+    }
     this.finishToolsSheet(null, true);
     this.closeDevicePort();
     ShareInbox.unsubscribe(this.flushShares);
@@ -668,6 +693,46 @@ struct Index {
     });
   }
 
+  private presentRemote(labels: RemoteLabels): Promise<RemoteResult> {
+    return new Promise<RemoteResult>((resolve) => {
+      if (this.disposed || this.remoteLabels) {
+        resolve({ status: DeviceStatus.CANCELLED, images: [] });
+        return;
+      }
+      this.resolveRemote = resolve;
+      this.remoteLabels = labels;
+      this.remoteTimer = setTimeout(() => {
+        this.finishRemote({ status: DeviceStatus.FAILED, images: [] });
+      }, 10 * 60 * 1000);
+    });
+  }
+
+  private finishRemote(result?: RemoteResult): void {
+    clearTimeout(this.remoteTimer);
+    this.remoteTimer = -1;
+    const resolve = this.resolveRemote;
+    this.resolveRemote = undefined;
+    this.remoteLabels = null;
+    resolve?.(result ?? { status: DeviceStatus.CANCELLED, images: [] });
+  }
+
+  private presentDocument(): Promise<string[] | null> {
+    if (this.disposed || this.documentOpen) {
+      return Promise.resolve(null);
+    }
+    return new Promise<string[] | null>((resolve) => {
+      this.resolveDocument = resolve;
+      this.documentOpen = true;
+    });
+  }
+
+  private finishDocument(uris: string[] | null): void {
+    const resolve = this.resolveDocument;
+    this.resolveDocument = undefined;
+    this.documentOpen = false;
+    resolve?.(uris);
+  }
+
   private presentToolsSheet(payload: NativeSheetPayload): Promise<string | null> {
     return new Promise<string | null>((resolve) => {
       this.finishToolsSheet(null, true);
@@ -683,6 +748,13 @@ struct Index {
   }
 
   private finishToolsSheet(result?: string | null, closeSheet: boolean = false): void {
+    // 系统文档扫描控件不允许被其他窗口遮挡。仅此入口等半模态完全消失再打开相机。
+    if (result === undefined && this.toolsSheetSelected === 'scan-document') {
+      return;
+    }
+    if (result === undefined && this.toolsSheetSelected === 'remote-images') {
+      return;
+    }
     clearTimeout(this.toolsSheetTimer);
     this.toolsSheetTimer = -1;
     if (closeSheet) {
@@ -769,6 +841,15 @@ struct Index {
         .padding({ left: this.insets.left, right: this.insets.right })
         .margin({ top: this.insets.top })
       }
+      if (this.documentOpen) {
+        ScanDocumentView({ finish: (uris: string[] | null) => this.finishDocument(uris) })
+      }
+      if (this.remoteLabels) {
+        RemotePickerView({
+          labels: this.remoteLabels,
+          finish: (result: RemoteResult) => this.finishRemote(result)
+        })
+      }
     }
       .width('100%')
       .height('100%')
@@ -784,7 +865,7 @@ struct Index {
         onWillDisappear: () => this.finishToolsSheet(),
         onDisappear: () => {
           if (!this.toolsSheetOpen) {
-            this.finishToolsSheet();
+            this.finishToolsSheet(this.toolsSheetAppeared ? this.toolsSheetSelected : null);
           }
         }
       })

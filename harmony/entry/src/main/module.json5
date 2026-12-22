@@ -17,6 +17,7 @@
         "startWindowIcon": "$media:app_icon",
         "startWindowBackground": "$color:start_window_background",
         "orientation": "follow_desktop",
+        "backgroundModes": ["audioPlayback"],
         "exported": true,
         "metadata": [
           { "name": "ohos.ability.shortcuts", "resource": "$profile:shortcuts_config" }
@@ -36,10 +37,21 @@
         ]
       }
     ],
+    "extensionAbilities": [
+      {
+        "name": "ChatFormAbility",
+        "srcEntry": "./ets/widget/ChatFormAbility.ets",
+        "type": "form",
+        "exported": false,
+        "metadata": [{ "name": "ohos.extension.form", "resource": "$profile:chat_forms" }]
+      }
+    ],
     "requestPermissions": [
       { "name": "ohos.permission.INTERNET" },
+      { "name": "ohos.permission.KEEP_BACKGROUND_RUNNING" },
       { "name": "ohos.permission.PRIVACY_WINDOW" },
       { "name": "ohos.permission.VIBRATE" },
+      { "name": "ohos.permission.DETECT_GESTURE" },
       {
         "name": "ohos.permission.MICROPHONE",
         "reason": "$string:microphone_reason",

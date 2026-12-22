@@ -90,7 +90,12 @@ const sortGroupMembers = (members: SessionSummary[]) =>
   })
 
 /** 按分支对话组聚合，再按今天 / 昨天 / 7 天内 / 30 天内 / 按月分组。 */
-export const groupSessions = (sessions: SessionSummary[], now: number, t = translate) => {
+export const groupSessions = (
+  sessions: SessionSummary[],
+  now: number,
+  t = translate,
+  pinned: string[] = []
+) => {
   const byGroup = new Map<string, SessionSummary[]>()
   for (const session of sessions) {
     if (session.branchGroupId) {
@@ -129,7 +134,18 @@ export const groupSessions = (sessions: SessionSummary[], now: number, t = trans
   }
 
   const groups: { key: string; label: string; entries: SidebarEntry[] }[] = []
+  // 置顶组内会话时保留整个分支组及折叠状态。
+  const pins = new Set(pinned)
+  const pinnedEntries: SidebarEntry[] = []
   for (const entry of entries) {
+    if (
+      entry.kind === 'single'
+        ? pins.has(entry.session.id)
+        : entry.sessions.some((s) => pins.has(s.id))
+    ) {
+      pinnedEntries.push(entry)
+      continue
+    }
     const diff = Math.floor((now - startOfDay(entry.sortTime)) / DAY)
     const key =
       diff <= 0
@@ -148,6 +164,9 @@ export const groupSessions = (sessions: SessionSummary[], now: number, t = trans
     } else {
       groups.push({ key: groupKey, label: key ? t(key) : groupKey, entries: [entry] })
     }
+  }
+  if (pinnedEntries.length) {
+    groups.unshift({ key: 'pinned', label: t('pinnedChats'), entries: pinnedEntries })
   }
   return groups
 }

@@ -96,6 +96,14 @@ const open = async ({
               return
             }
             window.deviceLog.push({ operation, value })
+            if (operation === 'scan-document') post({ id, ...window.scanResult })
+            if (operation === 'remote-images') {
+              if (window.remoteResult) {
+                post({ id, ...window.remoteResult })
+              } else {
+                window.pendingRemote = id
+              }
+            }
             if (operation === 'read') post({ id, status: 0, value: 'test-local-key' })
             if (operation === 'voice' && value === 'start') post({ id, status: 0, value: '' })
             if (operation === 'notify-permission')
@@ -296,7 +304,9 @@ try {
   // ---------- 手机：顶栏对齐、返回手势、字体缩放、安全区 ----------
   {
     const { context, page, errors } = await open({
+      features: { widgets: true, windowPrivacy: false },
       storage: {
+        'chat-demo:widget-titles': 'true',
         'chat-demo:memory': JSON.stringify({
           enabled: true,
           auto: true,
@@ -452,6 +462,14 @@ try {
     assert.equal(doneIncognito.text, '回答已生成完成')
     await page.waitForTimeout(600)
     assert.equal(extractions.length, extractionsBefore, 'no memory extraction in incognito')
+    const widgetRows = await page.evaluate(() =>
+      window.deviceLog
+        .filter((e) => e.operation === 'widget-recents')
+        .flatMap((e) => JSON.parse(e.value))
+    )
+    assert(widgetRows.some((row) => row.title === '测试会话 1'))
+    assert(widgetRows.every((row) => row.id === savedId))
+    assert(!JSON.stringify(widgetRows).includes('秘密问题'))
     // 侧栏没有无痕会话
     await page.evaluate(() => window.devicePost({ type: 'window-action', action: 'sidebar' }))
     await page.getByText('测试会话 1').waitFor()
@@ -943,7 +961,10 @@ try {
     const progress = () => settings.getByRole('progressbar', { name: '正在读取对话和附件（80%）' })
     await progress().waitFor()
     assert.equal(await progress().getAttribute('value'), '80')
-    assert.equal(await settings.getByRole('button', { name: '上传', exact: true }).isDisabled(), true)
+    assert.equal(
+      await settings.getByRole('button', { name: '上传', exact: true }).isDisabled(),
+      true
+    )
     await page.keyboard.press('Escape')
     await settings.waitFor({ state: 'hidden' })
     settings = await openSettings(page)
@@ -972,35 +993,39 @@ try {
     await settings.getByText(/导入失败/).waitFor()
     await page.keyboard.press('Escape')
     await settings.waitFor({ state: 'hidden' })
-    const readHistory = (target) => target.evaluate(async () => {
-      const result = (request) =>
-        new Promise((resolve, reject) => {
-          request.onsuccess = () => resolve(request.result)
-          request.onerror = () => reject(request.error)
-        })
-      const db = await result(indexedDB.open('chat-demo'))
-      try {
-        const tx = db.transaction(['sessions', 'files'])
-        const [sessions, files] = await Promise.all([
-          result(tx.objectStore('sessions').getAll()),
-          result(tx.objectStore('files').getAll()),
-        ])
-        return await Promise.all(
-          sessions.map(async (session) => {
-            const fileId = session.messages[0].files[0].id
-            const bytes = new Uint8Array(
-              await files.find((file) => file.id === fileId).blob.arrayBuffer()
-            )
-            return [
-              session.id, session.title, session.messages[0].files[0].mimeType, bytes.at(-1),
-              session.messages.map((message) => message.content),
-            ]
+    const readHistory = (target) =>
+      target.evaluate(async () => {
+        const result = (request) =>
+          new Promise((resolve, reject) => {
+            request.onsuccess = () => resolve(request.result)
+            request.onerror = () => reject(request.error)
           })
-        )
-      } finally {
-        db.close()
-      }
-    })
+        const db = await result(indexedDB.open('chat-demo'))
+        try {
+          const tx = db.transaction(['sessions', 'files'])
+          const [sessions, files] = await Promise.all([
+            result(tx.objectStore('sessions').getAll()),
+            result(tx.objectStore('files').getAll()),
+          ])
+          return await Promise.all(
+            sessions.map(async (session) => {
+              const fileId = session.messages[0].files[0].id
+              const bytes = new Uint8Array(
+                await files.find((file) => file.id === fileId).blob.arrayBuffer()
+              )
+              return [
+                session.id,
+                session.title,
+                session.messages[0].files[0].mimeType,
+                bytes.at(-1),
+                session.messages.map((message) => message.content),
+              ]
+            })
+          )
+        } finally {
+          db.close()
+        }
+      })
     const local = ['local-chat', '本机会话', 'image/png', 1, ['本机会话的正文', '另一个版本']]
     assert.deepEqual(await readHistory(fresh.page), [local])
     assert.deepEqual(fresh.errors, [])
@@ -1083,7 +1108,194 @@ try {
     await context.close()
   }
 
-  console.log(`1.3 regression: OK (${chats.length} chats, ${extractions.length} extractions)`)
+  // 电脑没有本地扫描能力时仍可从协同设备添加图片，批次出错不得留下部分附件。
+  {
+    const { context, page, errors } = await open({
+      ...desktop,
+      features: { deviceType: '2in1', scan: false, documentScan: false, remoteImages: true },
+    })
+    const input = page.getByPlaceholder('请输入消息')
+    await input.fill('原草稿')
+    const pick = async (status, images = []) => {
+      await page.evaluate(
+        (result) => {
+          window.remoteResult = result
+        },
+        status === undefined ? null : { status, value: JSON.stringify(images) }
+      )
+      const attach = page.getByRole('button', { name: '添加附件', exact: true })
+      await attach.click()
+      await page.getByRole('menuitem', { name: '从附近设备添加图片' }).click()
+      if (status === undefined) {
+        await page.waitForFunction(() => !!window.pendingRemote)
+      } else {
+        await attach.waitFor()
+      }
+    }
+    const images = await page.evaluate(() =>
+      ['image/jpeg', 'image/png'].map(
+        (type) => document.createElement('canvas').toDataURL(type).split(',')[1]
+      )
+    )
+    await pick(1)
+    await pick(4)
+    await toast(page, '每次最多添加 9 张图片，合计不超过 40 MiB。')
+    await pick(0, [images[0], 'invalid'])
+    await toast(page, '未能添加图片，请在当前对话重试。支持 JPEG、PNG、GIF 和 WebP。')
+    const previews = page.locator('img[alt^="remote-"]')
+    assert.equal(await previews.count(), 0)
+    await pick(0, images)
+    await previews.nth(1).waitFor()
+    assert.equal(await input.inputValue(), '原草稿')
+    await pick()
+    await page.getByRole('button', { name: '无痕对话', exact: true }).click()
+    await page.evaluate((images) => {
+      window.devicePost({ id: window.pendingRemote, status: 0, value: JSON.stringify(images) })
+    }, images)
+    await page.getByRole('button', { name: '添加附件', exact: true }).waitFor()
+    assert.equal(await previews.count(), 0)
+    assert.deepEqual(errors, [])
+    await context.close()
+  }
+
+  // 扫描与识字能力彼此独立。失败、取消不会上传部分页面或覆盖原有文字。
+  {
+    const { context, page, errors } = await open({
+      ...desktop,
+      features: { scan: false, documentScan: true },
+      storage: { 'chat-demo:memory': JSON.stringify({ enabled: false, auto: false, items: [] }) },
+      mockChat: () =>
+        sse('用量测试完成', '扫描测试')
+          .replace(
+            '"content":[]',
+            '"content":[],"usage":{"input_tokens":35,"cache_read_input_tokens":60,"cache_creation_input_tokens":5,"output_tokens":0}'
+          )
+          .replace('"delta":{"stop_reason"', '"usage":{"output_tokens":20},"delta":{"stop_reason"'),
+    })
+    const input = page.getByPlaceholder('请输入消息')
+    await input.fill('现有问题')
+    const scan = async (status, pages = []) => {
+      await page.evaluate(
+        (result) => {
+          window.scanResult = result
+        },
+        { status, value: JSON.stringify(pages) }
+      )
+      const attach = page.getByRole('button', { name: '添加附件', exact: true })
+      await attach.click()
+      await page.getByRole('menuitem', { name: '扫描文档' }).click()
+      await attach.waitFor()
+    }
+    await scan(1)
+    await scan(4)
+    await toast(page, '扫描文档超过 40 MiB，请分批扫描。')
+    const pdf = { pdf: true, data: Buffer.from('%PDF-1.4\\n').toString('base64') }
+    await scan(0, [pdf, { pdf: false, data: 'invalid' }])
+    await toast(page, '未能添加扫描件，请在当前对话重试。')
+    assert.equal(await page.getByText(/scan-.*pdf/).count(), 0)
+    await scan(0, [pdf])
+    await page.getByText(/scan-.*pdf/).waitFor()
+    const jpg = await page.evaluate(
+      () => document.createElement('canvas').toDataURL('image/jpeg').split(',')[1]
+    )
+    await scan(0, [
+      { pdf: false, data: jpg },
+      { pdf: false, data: jpg },
+    ])
+    await page.locator('img[alt^="scan-"]').nth(1).waitFor()
+    assert.equal(await input.inputValue(), '现有问题')
+    await send(page, '用量测试', '用量测试完成')
+    const usage = () => page.evaluate(() => localStorage.getItem('chat-demo:token-usage-v1'))
+    const original = await usage()
+    const [row] = JSON.parse(original)
+    assert.equal(row.input, 100)
+    assert.equal(row.output, 20)
+    assert.equal(row.hit, 60)
+    assert([12120, 24240, null].includes(row.cost))
+    assert(!original.includes('用量测试') && !original.includes('test-local-key'))
+    await page.getByRole('button', { name: '新对话', exact: true }).click()
+    await page.getByRole('button', { name: '无痕对话', exact: true }).click()
+    await send(page, '无痕用量测试', '用量测试完成')
+    await page.waitForFunction(() => !window.lastWindowUi.generating)
+    assert.equal(await usage(), original)
+    await page.reload()
+    const settings = await openSettings(page)
+    await settings.getByRole('tab', { name: '数据管理' }).click()
+    await settings.getByText('本机 Token 用量').click()
+    await settings.getByText('缓存命中率 60.0%').waitFor()
+    await settings.getByText('清除用量统计').click()
+    await settings.getByText('确认清除统计').click()
+    await settings.getByText('暂无用量记录').waitFor()
+    assert.equal(await usage(), null)
+    assert.deepEqual(errors, [])
+    await context.close()
+  }
+
+  // 换手不重建输入框。离开窄屏停止感知，不支持握姿时仍可手动切换。
+  {
+    const { page, context, errors } = await open({
+      features: { holdingHand: true },
+      storage: { 'chat-demo:hand-preference': 'auto' },
+      mockChat: () => sse('长回答开头\n\n' + '一段正文\n\n'.repeat(65), '单手布局'),
+    })
+    const observe = (value) =>
+      page.waitForFunction(
+        (expected) =>
+          window.deviceLog.filter((x) => x.operation === 'holding-hand').at(-1)?.value === expected,
+        value
+      )
+    const switchHand = async (hand) => {
+      await page.evaluate((hand) => window.devicePost({ type: 'holding-hand', hand }), hand)
+      await page.waitForFunction((hand) => (document.body.dataset.hand ?? 'none') === hand, hand)
+    }
+    await observe('on')
+    await send(page, '单手滚动测试', '长回答开头')
+    await page.waitForFunction(() => !window.lastWindowUi.generating)
+    const input = page.locator('textarea:visible').first()
+    await input.fill('保留这段草稿')
+    const button = page.getByRole('button', { name: '发送', exact: true })
+    await switchHand('left')
+    assert((await button.boundingBox()).x < 120)
+    await page
+      .getByText('长回答开头')
+      .first()
+      .evaluate((el) => {
+        while (el && getComputedStyle(el).overflowY !== 'auto') el = el.parentElement
+        el.scrollTop = 0
+      })
+    const jump = page.getByRole('button', { name: '回到底部' })
+    await jump.waitFor()
+    assert(await jump.evaluate((el) => getComputedStyle(el).backdropFilter.includes('blur(')))
+    assert((await jump.boundingBox()).x < 120)
+    await switchHand('right')
+    assert((await jump.boundingBox()).x > 240)
+    assert((await button.boundingBox()).x > 240)
+    await jump.click()
+    await jump.waitFor({ state: 'hidden' })
+    assert.equal(await input.inputValue(), '保留这段草稿')
+    await switchHand('none')
+    await page.setViewportSize({ width: 1000, height: 844 })
+    await observe('off')
+    await page.setViewportSize({ width: 390, height: 844 })
+    await observe('on')
+    await page.evaluate(() => window.devicePost({ type: 'window-action', action: 'sidebar' }))
+    const settings = await openSettings(page)
+    await settings.getByRole('tab', { name: '通用设置' }).click()
+    await settings.getByRole('button', { name: '外观', exact: true }).click()
+    await settings.getByRole('button', { name: '单手布局', exact: true }).click()
+    await page.getByRole('option', { name: '左手', exact: true }).click()
+    await observe('off')
+    await page.reload()
+    await page.waitForFunction(() => document.body.dataset.hand === 'left')
+    assert.equal(
+      await page.evaluate(() => window.deviceLog.some((x) => x.operation === 'holding-hand')),
+      false
+    )
+    assert.deepEqual(errors, [])
+    await context.close()
+  }
+
+  console.log(`Adaptation: OK (${chats.length} chats, ${extractions.length} extractions)`)
 } finally {
   await browser.close()
 }

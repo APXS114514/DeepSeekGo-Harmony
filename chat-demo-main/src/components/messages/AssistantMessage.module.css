@@ -126,6 +126,10 @@
 
 .actions {
   display: flex;
+  flex-wrap: wrap;
+  [aria-pressed='true'] {
+    color: var(--dsw-alias-brand-text);
+  }
   align-items: center;
   gap: 10px;
   opacity: 0;

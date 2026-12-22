@@ -3,6 +3,7 @@ import { getVisibleMessages, normalizeSession } from '../branches.js'
 import { getInputTokens } from '../context.js'
 import { describeReply } from '../describe.js'
 import type { AssistantMessage, Message, ReplyBlock, Session, UserMessage } from '../types.js'
+import type { Organizer } from '../organizer.js'
 import { fail } from './errors.js'
 import type {
   ChatMessage,
@@ -13,7 +14,7 @@ import type {
   SessionIndexEntry,
 } from './format.js'
 
-/** 返回图片原件在 ZIP 里的条目名；无原件或非图片附件返回 null，仅导出元数据。 */
+/** 返回附件原件在 ZIP 里的条目名；无原件或未选中返回 null，仅导出元数据。 */
 export type ExportImage = (file: { id: string; name: string; isImage: boolean }) => string | null
 
 const iso = (ms: number) => new Date(ms).toISOString()
@@ -239,7 +240,11 @@ const numberMessages = (messages: Message[]) => {
   return { ordered, ids }
 }
 
-export const toSessionFile = (original: Session, exportImage: ExportImage): SessionFile => {
+export const toSessionFile = (
+  original: Session,
+  exportImage: ExportImage,
+  organizer?: Organizer
+): SessionFile => {
   const session = normalizeSession(original)
   const { ordered, ids } = numberMessages(session.messages)
   const id = (message: Message) => ids.get(message.id) ?? fail('backupInvalidBranches')
@@ -269,10 +274,26 @@ export const toSessionFile = (original: Session, exportImage: ExportImage): Sess
     }
   })
   const current = getVisibleMessages(session).at(-1)
+  const selected = new Set(
+    organizer && Object.hasOwn(organizer.favorites, session.id)
+      ? organizer.favorites[session.id]
+      : []
+  )
+  const favorites = ordered
+    .filter((message) => message.role === 'assistant' && selected.has(message.id))
+    .map(id)
   return {
     id: session.id,
     title: session.title || null,
-    pinned: false,
+    pinned: organizer?.pinned.includes(session.id) ?? false,
+    folder:
+      organizer && Object.hasOwn(organizer.assigned, session.id)
+        ? organizer.assigned[session.id]
+        : undefined,
+    ...(favorites.length ? { favorites } : {}),
+    branch_group_id: session.branchGroupId,
+    branch_parent_id: session.branchParentId,
+    branch_number: session.branchNumber,
     // 格式要求非空；空会话没有消息可指向，写 0。
     current_message_id: current ? id(current) : 0,
     inserted_at: iso(session.createdAt),
@@ -284,7 +305,7 @@ export const toSessionFile = (original: Session, exportImage: ExportImage): Sess
 export const toIndexEntry = (file: SessionFile): SessionIndexEntry => ({
   id: file.id,
   title: file.title,
-  pinned: false,
+  pinned: file.pinned,
   message_count: file.messages.length,
   inserted_at: file.inserted_at,
   updated_at: file.updated_at,

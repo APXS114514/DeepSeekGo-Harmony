@@ -204,6 +204,26 @@ try {
   assert.notEqual(lightOnStyles.boxShadow, 'none')
   assert(lightOnStyles.bgImage.includes('radial-gradient'))
 
+  const shortcuts = ['文件夹', '收藏'].map((name) =>
+    page.getByRole('button', { name, exact: true })
+  )
+  const assertShortcuts = async (enabled) => {
+    for (const shortcut of shortcuts) {
+      const style = await shortcut.evaluate((el) => {
+        const { backgroundImage, boxShadow, backdropFilter } = getComputedStyle(el)
+        return { backgroundImage, boxShadow, backdropFilter }
+      })
+      assert.equal(style.backgroundImage.includes('radial-gradient'), enabled)
+      assert.equal(style.boxShadow !== 'none', enabled)
+      assert.equal(style.backdropFilter, 'none')
+    }
+  }
+  await assertShortcuts(true)
+  await page.emulateMedia({ forcedColors: 'active' })
+  await assertShortcuts(false)
+  await page.emulateMedia({ forcedColors: 'none' })
+  await assertShortcuts(true)
+
   // 收起侧栏检查悬浮按钮组 backdrop-filter
   await page.getByRole('button', { name: '收起边栏', exact: true }).click()
   const collapsedBackdrop = await page
@@ -356,6 +376,7 @@ try {
   await page.getByRole('button', { name: '关闭', exact: true }).click()
 
   assert.equal(await page.evaluate(() => document.body.hasAttribute('data-immersive-light')), false)
+  await assertShortcuts(false)
   // 关闭沉浸光感后按钮数量不变，回形针仍为「添加附件」，但改用网页菜单且不触发 native-sheet
   assert.equal(await page.getByRole('button', { name: '识别图片文字', exact: true }).count(), 0)
   const sheetCountBefore = await page.evaluate(

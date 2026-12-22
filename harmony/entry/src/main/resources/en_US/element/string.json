@@ -1,5 +1,15 @@
 {
   "string": [
+    { "name": "card_name", "value": "Deepseek GO" },
+    { "name": "card_description", "value": "Start a chat, use voice input, recognize text or scan pages. Open recent chats from the wide widget." },
+    { "name": "card_text", "value": "Read text" },
+    { "name": "card_document", "value": "Scan" },
+    { "name": "card_recents", "value": "Recent chats" },
+    { "name": "card_empty", "value": "No chats yet" },
+    { "name": "card_first", "value": "Latest chat" },
+    { "name": "card_second", "value": "Previous chat" },
+    { "name": "card_third", "value": "Earlier chat" },
+    { "name": "reading_title", "value": "Reading aloud" },
     {
       "name": "microphone_reason",
       "value": "Record speech and transcribe it into a chat draft"

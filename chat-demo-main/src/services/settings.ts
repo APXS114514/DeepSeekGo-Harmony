@@ -5,6 +5,7 @@ import { readDeviceApiKey, saveDeviceApiKey } from './harmony.js'
 import { normalizeLocation, type UserLocation } from './location.js'
 
 export type VoiceInputMode = 'local' | 'api'
+export type HandPreference = 'standard' | 'auto' | 'left' | 'right'
 export type ReadAloudVoice = TtsVoice | 'local'
 
 export type Locale = 'zh-CN' | 'en-US'
@@ -36,6 +37,7 @@ type Settings = {
   themePreference: ThemePreference
   accentColor: string | null
   immersiveLight: boolean
+  handPreference: HandPreference
   hideComposerOnScroll: boolean
   location: UserLocation | null
   /** 鸿蒙版：按需在前台使用模糊定位（默认关闭，用户开启后生效） */
@@ -53,6 +55,7 @@ type Settings = {
   siderCollapsed: boolean
   /** 鸿蒙版：应用在后台时回答完成后发通知 */
   replyNotify: boolean
+  widgetTitles: boolean
 }
 
 const KEYS = {
@@ -65,6 +68,7 @@ const KEYS = {
   themePreference: 'chat-demo:theme-preference',
   accentColor: 'chat-demo:accent-color',
   immersiveLight: 'chat-demo:immersive-light',
+  handPreference: 'chat-demo:hand-preference',
   hideComposerOnScroll: 'chat-demo:hide-composer-on-scroll',
   ttsVoice: 'chat-demo:tts-voice',
   voiceInputMode: 'chat-demo:voice-input-mode',
@@ -74,6 +78,7 @@ const KEYS = {
   suggestedQuestions: 'chat-demo:suggested-questions',
   siderCollapsed: 'chat-demo:sider-collapsed',
   replyNotify: 'chat-demo:reply-notify',
+  widgetTitles: 'chat-demo:widget-titles',
   replyNotifyAsked: 'chat-demo:reply-notify-asked',
 } as const
 
@@ -100,6 +105,11 @@ const write = (key: string, value: string | null) => {
 /** 位置选择模式跟随浏览器语言，与应用内选择的界面语言无关。 */
 export const isChineseBrowser = (): boolean =>
   (typeof navigator === 'undefined' ? 'zh' : navigator.language).toLowerCase().startsWith('zh')
+
+const initialHandPreference = (): HandPreference => {
+  const value = read(KEYS.handPreference)
+  return value === 'auto' || value === 'left' || value === 'right' ? value : 'standard'
+}
 
 const initialLocale = (): Locale => {
   const saved = read(KEYS.locale)
@@ -165,6 +175,7 @@ export const useSettings = create<Settings>(() => ({
   themePreference: initialThemePreference(),
   accentColor: normalizeAccentColor(read(KEYS.accentColor) ?? ''),
   immersiveLight: read(KEYS.immersiveLight) !== 'false',
+  handPreference: initialHandPreference(),
   hideComposerOnScroll: read(KEYS.hideComposerOnScroll) === 'true',
   ttsVoice: initialTtsVoice(),
   voiceInputMode: read(KEYS.voiceInputMode) === 'api' ? 'api' : 'local',
@@ -174,6 +185,7 @@ export const useSettings = create<Settings>(() => ({
   suggestedQuestions: read(KEYS.suggestedQuestions) === 'true',
   siderCollapsed: read(KEYS.siderCollapsed) === 'true',
   replyNotify: read(KEYS.replyNotify) !== 'false',
+  widgetTitles: read(KEYS.widgetTitles) === 'true',
 }))
 
 export const setLocale = (locale: Locale) => {
@@ -214,6 +226,11 @@ export const setAccentColor = (value: string | null) => {
   }
   write(KEYS.accentColor, accentColor)
   useSettings.setState({ accentColor })
+}
+
+export const setHandPreference = (handPreference: HandPreference) => {
+  write(KEYS.handPreference, handPreference)
+  useSettings.setState({ handPreference })
 }
 
 export const setImmersiveLight = (immersiveLight: boolean) => {
@@ -289,6 +306,11 @@ export const setSuggestedQuestions = (suggestedQuestions: boolean) => {
 export const setSiderCollapsed = (siderCollapsed: boolean) => {
   write(KEYS.siderCollapsed, String(siderCollapsed))
   useSettings.setState({ siderCollapsed })
+}
+
+export const setWidgetTitles = (widgetTitles: boolean) => {
+  write(KEYS.widgetTitles, String(widgetTitles))
+  useSettings.setState({ widgetTitles })
 }
 
 export const setReplyNotify = (replyNotify: boolean) => {

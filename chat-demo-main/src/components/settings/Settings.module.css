@@ -735,6 +735,45 @@
   color: var(--dsw-alias-label-secondary);
   font-size: 13px;
 }
+.usage {
+  flex: none;
+  padding: 8px 0 14px;
+  font-size: 14px;
+  line-height: 1.5;
+
+  summary {
+    cursor: pointer;
+    font-weight: 500;
+    padding: 6px 0;
+  }
+}
+
+.usageDay,
+.usageActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  border-top: 1px solid var(--dsw-alias-border-l2);
+  padding: 10px 0;
+}
+
+.usageDay {
+  justify-content: space-between;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  > * {
+    min-width: 44%;
+    overflow-wrap: anywhere;
+  }
+  > span:nth-child(even) {
+    text-align: end;
+  }
+}
+
+.usageActions {
+  justify-content: flex-end;
+}
+
 .apiBalance {
   display: grid;
   gap: 10px;

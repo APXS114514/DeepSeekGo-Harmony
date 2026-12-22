@@ -8,10 +8,14 @@ import { BackgroundReply, ReplyDone } from './BackgroundReply';
 import { DeviceStatus } from './DeviceStatus';
 import { FileSaver } from './FileSaver';
 import { Haptics } from './Haptics';
+import { HandLayout } from './HandLayout';
 import { LocalSpeech } from './LocalSpeech';
+import { ReadingSession } from './ReadingSession';
 import { LocationService } from './LocationService';
 import { ShareOut } from './ShareOut';
 import { TextScanner } from './TextScanner';
+import { documentScanAvailable, readScannedPages } from './DocumentScan';
+import { encodeRemoteImages, remoteImagesAvailable, RemoteLabels } from './RemoteImages';
 import type { ScanSourceLabels } from './ScanSourceMenu';
 import type {
   NativeConfirmPayload,
@@ -20,6 +24,7 @@ import type {
   NativeUiPresenter
 } from './ImmersiveUi';
 import { WindowPrivacy } from '../window/WindowPrivacy';
+import { refreshCards } from '../widget/RecentChats';
 import { VoiceInput } from './VoiceInput';
 
 interface DeviceRequest {
@@ -40,12 +45,18 @@ interface DeviceFeatures {
   apiVoice: boolean;
   readAloud: boolean;
   share: boolean;
+  knockShare: boolean;
+  gestureShare: boolean;
   scan: boolean;
+  documentScan: boolean;
+  widgets: boolean;
+  remoteImages: boolean;
   immersiveScanMenu: boolean;
   immersiveUi: boolean;
   save: boolean;
   location: boolean;
   haptics: boolean;
+  holdingHand: boolean;
   windowPrivacy: boolean | null;
   deviceType: string;
 }
@@ -66,8 +77,10 @@ export class DeviceBridge {
   private readonly scanner: TextScanner;
   private readonly saver: FileSaver;
   private readonly speech: LocalSpeech;
+  private readonly reading: ReadingSession;
   private readonly location: LocationService;
   private readonly haptics: Haptics;
+  private readonly handLayout: HandLayout;
   private readonly shareOut: ShareOut;
   private readonly background: BackgroundReply;
   private readonly ui: NativeUiPresenter;
@@ -83,8 +96,10 @@ export class DeviceBridge {
     this.scanner = new TextScanner(context);
     this.saver = new FileSaver(context);
     this.speech = new LocalSpeech(emit);
+    this.reading = new ReadingSession(context, emit);
     this.location = new LocationService(context);
     this.haptics = new Haptics();
+    this.handLayout = new HandLayout(emit);
     this.shareOut = new ShareOut(context);
     this.background = BackgroundReply.forAbility(context);
   }
@@ -98,12 +113,18 @@ export class DeviceBridge {
         apiVoice: canIUse('SystemCapability.Multimedia.Audio.Capturer'),
         readAloud: LocalSpeech.supported(),
         share: ShareOut.supported(),
+        knockShare: ShareOut.supportsNearby(),
+        gestureShare: ShareOut.supportsNearby() && deviceInfo.sdkApiVersion >= 20,
         scan: scan,
+        documentScan: documentScanAvailable(),
+        widgets: canIUse('SystemCapability.Ability.Form'),
+        remoteImages: remoteImagesAvailable(),
         immersiveScanMenu: scan && immersiveUi,
         immersiveUi: immersiveUi,
         save: true,
         location: LocationService.supported(),
         haptics: Haptics.supported(),
+        holdingHand: HandLayout.supported(),
         windowPrivacy: this.privacy.current,
         deviceType: deviceInfo.deviceType
       };
@@ -126,13 +147,22 @@ export class DeviceBridge {
     return Promise.resolve(false);
   }
 
-  /** 页面隐藏或端口重连时中断进行中的收音。 */
-  interrupt(): void {
+  /** 隐藏页面仅停止收音，朗读可继续。 */
+  interruptVoice(): void {
     this.voice.interrupt();
+  }
+
+  interrupt(): void {
+    this.shareOut.cancelNearby();
+    this.handLayout.enable(false);
+    this.interruptVoice();
     this.speech.stop();
+    this.reading.close();
   }
 
   setForeground(active: boolean): void {
+    this.shareOut.setForeground(active);
+    this.handLayout.setForeground(active);
     this.location.setForeground(active);
     this.haptics.setForeground(active);
   }
@@ -142,8 +172,10 @@ export class DeviceBridge {
   }
 
   dispose(): void {
+    this.handLayout.enable(false);
     this.voice.dispose();
     this.speech.dispose();
+    this.reading.close();
     this.shareOut.dispose();
     this.background.setGenerating(false);
   }
@@ -180,9 +212,30 @@ export class DeviceBridge {
         case 'voice':
           this.handleVoice(request, port);
           return;
+        case 'nearby-cancel':
+          if (typeof request.value === 'string') {
+            this.shareOut.cancelNearby(request.value);
+          }
+          return;
         case 'speak-stop':
           if (typeof request.value === 'string') {
             this.speech.stop(request.value);
+          }
+          return;
+        case 'speak-pause':
+        case 'speak-resume':
+          reply = {
+            id: request.id,
+            status: this.speech.setPaused(request.value ?? '', request.operation === 'speak-pause'),
+            value: ''
+          };
+          break;
+        case 'reading-start':
+        case 'reading-pause':
+        case 'reading-resume':
+        case 'reading-end':
+          if (typeof request.value === 'string') {
+            this.reading.update(request.operation, request.value);
           }
           return;
         case 'reply-done':
@@ -192,6 +245,9 @@ export class DeviceBridge {
           this.background.requestPermission(request.value === 'settings').then((status) => {
             this.reply(port, { id: request.id, status: status, value: '' });
           });
+          return;
+        case 'widget-recents':
+          refreshCards(this.context, request.value ?? '[]', this.privacy.current === false);
           return;
         case 'window-privacy':
           if (request.value === 'true' || request.value === 'false') {
@@ -206,6 +262,12 @@ export class DeviceBridge {
           this.scanner.scan(request.value ?? '').then((result) => {
             this.reply(port, { id: request.id, status: result.status, value: result.text });
           });
+          return;
+        case 'scan-document':
+          this.scanDocument(request.id).then((result) => this.reply(port, result));
+          return;
+        case 'remote-images':
+          this.pickRemoteImages(request).then((result) => this.reply(port, result));
           return;
         case 'scan-source':
           this.chooseScanSource(request).then((result) => this.reply(port, result));
@@ -222,6 +284,9 @@ export class DeviceBridge {
         case 'location':
           this.handleLocation(request, port);
           return;
+        case 'holding-hand':
+          this.handLayout.enable(request.value === 'on');
+          return;
         case 'haptic':
           if (typeof request.value === 'string') {
             this.haptics.trigger(request.value);
@@ -233,6 +298,53 @@ export class DeviceBridge {
       this.reply(port, reply);
     } catch {
       hilog.warn(0x0000, 'PocketChat', 'Unable to handle a local page message');
+    }
+  }
+
+  private async pickRemoteImages(request: DeviceRequest): Promise<DeviceReply> {
+    const id = request.id;
+    if (!remoteImagesAvailable()) {
+      return { id, status: DeviceStatus.UNSUPPORTED, value: '' };
+    }
+    if (this.nativeUiOpen) {
+      return { id, status: DeviceStatus.CANCELLED, value: '' };
+    }
+    this.nativeUiOpen = true;
+    try {
+      const labels = JSON.parse(request.value ?? 'null') as RemoteLabels;
+      if (!labels || [labels.title, labels.hint, labels.pick, labels.accept, labels.cancel]
+        .some((text: string) => typeof text !== 'string' || !text || text.length > 320)) {
+        return { id, status: DeviceStatus.FAILED, value: '' };
+      }
+      const result = await this.ui.remoteImages(labels);
+      const value = result.status === DeviceStatus.OK ? await encodeRemoteImages(result.images) : '';
+      return { id, status: result.status, value };
+    } catch {
+      return { id, status: DeviceStatus.FAILED, value: '' };
+    } finally {
+      this.nativeUiOpen = false;
+    }
+  }
+
+  private async scanDocument(id: number): Promise<DeviceReply> {
+    if (!documentScanAvailable()) {
+      return { id, status: DeviceStatus.UNSUPPORTED, value: '' };
+    }
+    if (this.nativeUiOpen) {
+      return { id, status: DeviceStatus.CANCELLED, value: '' };
+    }
+    this.nativeUiOpen = true;
+    try {
+      const uris = await this.ui.scanDocument();
+      if (!uris) {
+        return { id, status: DeviceStatus.CANCELLED, value: '' };
+      }
+      const pages = await readScannedPages(uris);
+      return { id, status: pages ? DeviceStatus.OK : DeviceStatus.TOO_LARGE, value: pages ?? '' };
+    } catch {
+      return { id, status: DeviceStatus.FAILED, value: '' };
+    } finally {
+      this.nativeUiOpen = false;
     }
   }
 
@@ -439,7 +551,8 @@ export class DeviceBridge {
   }
 
   private handleFrame(frame: ArrayBuffer, port: webview.WebMessagePort): void {
-    if (frame.byteLength < 4 || frame.byteLength > MAX_SAVE_BYTES + MAX_FRAME_HEADER) {
+    // 只解码有界的头部。超限文件也要用请求 id 回传 TOO_LARGE，避免前端等待超时。
+    if (frame.byteLength < 4) {
       return;
     }
     const headerLength = new DataView(frame).getUint32(0, true);
@@ -469,8 +582,13 @@ export class DeviceBridge {
         }
         return;
       case 'share-content':
+      case 'nearby-share':
         if (length > 12 * 1024 * 1024) {
           send(DeviceStatus.TOO_LARGE);
+        } else if (request.operation === 'nearby-share') {
+          this.shareOut.shareNearby(value, frame, payloadOffset, length, (token: string) => {
+            port.postMessageEvent(JSON.stringify({ type: 'nearby-ready', token: token }));
+          }).then(send);
         } else {
           this.shareOut.share(value, frame, payloadOffset, length).then(send);
         }

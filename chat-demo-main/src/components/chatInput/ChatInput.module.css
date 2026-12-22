@@ -385,6 +385,25 @@
   margin-left: 6px;
 }
 
+:global(.harmony-app[data-hand='left']) .functionRow {
+  flex-direction: row-reverse;
+
+  .toggles {
+    justify-content: flex-end;
+  }
+
+  .right {
+    flex-direction: row-reverse;
+    margin-left: 0;
+  }
+
+  .primarySlot,
+  .sendButton {
+    margin-left: 0;
+    margin-right: 6px;
+  }
+}
+
 .toggles {
   display: flex;
   flex: 1;

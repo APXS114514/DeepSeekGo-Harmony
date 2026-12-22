@@ -217,25 +217,56 @@ export const resolveDeviceLocation = async ({
 
 // ---------- 本地问题与图表意图识别 ----------
 
+// 位置词只用来限定查询范围。单独出现“本地”“这里”或 here 不能授权一次定位。
 const SELF_LOCATION_RE =
-  /我这里|我这儿|我这边|我这|这边|本地|当地|附近|周边|周围|离我最近|我附近|当前城市|所在城市|所在地区|\b(?:here|near me|nearby|around me|around here|my city|my area|my location|locally|local weather|local events?)\b/i
+  /我这里|我这儿|我这边|我所在的?(?:城市|地区|地方)|当前(?:位置|城市)|所在城市|所在地区|本地|当地|这边|\b(?:here|my city|my area|my location|local weather|local events?)\b/i
+const ASK_MY_LOCATION_RE =
+  /^(?:我(?:现在|目前)?在哪(?:里|儿|个城市|个地区)?|我(?:现在|目前)?的(?:位置|城市)是(?:哪儿|哪里|什么)|where am i(?: now)?)$/i
+const DECLINE_LOOKUP_RE =
+  /(?:不要|不用|别|无需|禁止|不允许).{0,10}(?:定位|位置|联网|搜索)|\b(?:without|do not|don't)\b.{0,24}\b(?:location|search)\b/i
+const DISCUSSION_RE =
+  /解释|翻译|科普|原理|什么意思|为什么|如何实现|怎么实现|怎么做出来|代码|编程|开发|日志|接口|```|\b(?:explain|translate|implement|why|what is a|how does|how to (?!get to)|source code|programming|javascript|api)\b/i
 
 const WEATHER_RE =
-  /天气|气温|温度|预报|下雨|降雨|降雪|下雪|空气质量|紫外线|穿什么|带伞|湿度|风力|台风|寒潮|升温|降温|\b(?:weather|forecast|temperature|rain|snow|humidity|uv index|wind|umbrella)\b/i
+  /天气|气温|下雨|降雨|降雪|下雪|空气质量|紫外线指数|带伞|台风|寒潮|\b(?:weather|rain|snow|uv index)\b/i
+
+// 未指定地区时仅接受直接的天气询问，避免用设备位置查询电池温度、模型 temperature 等。
+const WEATHER_DATE_RE =
+  /^(?:今天|今日|明天|明日|后天|现在|今晚|明晚|早上|上午|下午|晚上|周末|这周|本周|下周|最近|未来|这几天|[一二三四五六七八九十\d]+[天周]){1,3}的?/
+const LOCAL_WEATHER_RE =
+  /^(?:会不会|会|要不要|要|需要|需不需要|有没有|有)?(?:天气(?:预报)?|气温|下雨|下雪|降雨|降雪|空气质量|紫外线指数|带伞|几度)(?:怎么样|怎样|如何|是多少度?|多少度?|吗|么|呢|好不好|情况|变化|走势|有多冷|会下雨吗|预报一下)?$/
+const LOCAL_WEATHER_EN_RE =
+  /^(?:(?:what(?:'s| is)|how(?:'s| is)|check) )?(?:the )?(?:local )?(?:weather(?: forecast| like)?|will it rain|will it snow|do i need an umbrella)(?: here)?(?: today| tomorrow| tonight| this week| this weekend| for the next \d+ days)?$/i
+
+const asksLocalWeather = (query: string) => {
+  const subject = query
+    .replace(/\s+/g, '')
+    .replace(SELF_LOCATION_RE, '')
+    .replace(/^我这/, '')
+    .replace(/[，,。；;]\s*(?:请|帮我|并|用|画|列|做).*(?:图|表).{0,8}$/, '')
+  const forecast = subject.replace(WEATHER_DATE_RE, '')
+  return (
+    LOCAL_WEATHER_RE.test(forecast) ||
+    (forecast !== subject && /^(?:温度|湿度|风力)(?:是多少|多少|多大|如何)度?$/.test(forecast)) ||
+    LOCAL_WEATHER_EN_RE.test(query)
+  )
+}
 
 const MULTI_DAY_WEATHER_RE =
   /未来\s*\d*\s*天|这周|本周|下周|一周|七天|7天|5天|五天|三天|3天|逐日|几天|走势|变化|\b(?:weekly|next\s+\d+\s+days?|7[- ]?day|5[- ]?day|daily|forecast|this week|trend)\b/i
 
 const EVENTS_RE =
-  /活动|展览|展讯|演出|演唱会|音乐节|话剧|集市|市集|漫展|节庆|灯会|庙会|赛事|周末去哪|周末干嘛|好玩|\b(?:events?|concerts?|exhibitions?|festivals?|shows?|things to do)\b/i
+  /(?:有什么|有哪些|周末|今天|近期|本地|当地|附近)活动|展览|展讯|演出|演唱会|音乐节|话剧|集市|市集|漫展|节庆|灯会|庙会|赛事|周末去哪|周末干嘛|好玩|\b(?:events?|concerts?|exhibitions?|festivals?|things to do)\b/i
 
 const HOURS_RE =
   /营业时间|开放时间|几点开门|几点关门|几点营业|几点打烊|闭馆|开不开|营业吗|开门吗|关门时间|\b(?:opening hours|business hours|open now|closing time|what time does .* (?:open|close))\b/i
 
-const NEARBY_RE = /附近|周边|周围|离我最近|我附近|\b(?:nearby|near me|around me|around here)\b/i
+const NEARBY_RE = /附近|周边|周围|离我最近|\b(?:nearby|near me|around me|around here)\b/i
+const NEARBY_PLACE_RE =
+  /餐厅|餐馆|好吃的|吃饭|美食|饭店|咖啡|奶茶|酒店|宾馆|药店|医院|诊所|超市|便利店|商场|银行|加油站|充电站|充电桩|停车|公园|景点|博物馆|图书馆|厕所|洗手间|\b(?:restaurants?|cafes?|hotels?|hospitals?|pharmac(?:y|ies)|shops?|parks?|stores?|museums?|parking)\b/i
 
 const ROUTE_RE =
-  /路线|怎么去|怎么走|导航|自驾|步行多久|开车多久|\b(?:directions?|route to|how to get to)\b/i
+  /路线|怎么去|怎么走|导航到|自驾|步行多久|开车多久|\b(?:directions? to|route to|how to get to)\b/i
 
 const TRANSIT_RE =
   /实时公交|公交|地铁|首班车|末班车|换乘|几路车|轻轨|\b(?:live bus|transit|bus schedule|subway|metro)\b/i
@@ -245,6 +276,9 @@ const EXPLICIT_CHART_RE =
 
 const LIVE_MARKET_DATA_RE =
   /汇率|外汇|兑人民币|兑美元|兑欧元|兑日元|兑港币|兑英镑|兑加元|金价|黄金价格|银价|油价|股价|股票价格|实时行情|币价|比特币价格|\b(?:exchange rates?|currency rates?|fx rates?|usd\s*(?:to|\/)\s*cny|cny\s*(?:to|\/)\s*usd|eur\s*(?:to|\/)\s*usd|jpy\s*(?:to|\/)\s*cny|gold price|stock price|share price|oil price|bitcoin price)\b/i
+
+const LIVE_LOOKUP_RE =
+  /实时|最新|今天|今日|现在|目前|近期|最近|当前|这周|本周|走势|行情|查询|查一下|查查|多少钱|是多少|多少元|涨了|跌了|\b(?:today|now|current|latest|live|recent|this week|how much)\b/i
 
 const DATA_FILE_RE = /\.(?:csv|tsv|xlsx|xls|json)$/i
 
@@ -273,30 +307,47 @@ export const analyzeLocalQuery = (
   files: { name: string }[] = []
 ): LocalQueryAnalysis => {
   const trimmed = text.trim()
-  const hasSelfReference = SELF_LOCATION_RE.test(trimmed)
   const explicitPlace = matchCityInText(trimmed, locale)
-
+  const query = trimmed
+    .replace(
+      /^(?:请问|麻烦|请|帮我|给我|查询|查一下|查查|看看|推荐一下|推荐|please |find |show me )+\s*/i,
+      ''
+    )
+    .replace(/[?？!！。\s]+$/, '')
+  const lookup = query.length <= 256 && !DECLINE_LOOKUP_RE.test(query) && !DISCUSSION_RE.test(query)
+  const nearby = NEARBY_RE.test(query)
+  const here = SELF_LOCATION_RE.test(query)
+  const selfNearby =
+    /^(?:我家?|这)?(?:附近|周边|周围)|离我最近|\b(?:nearby|near me|around me|around here)\b/i.test(
+      query
+    )
+  const localWeather = lookup && asksLocalWeather(query)
+  const hasArea = Boolean(explicitPlace || here || nearby)
   let intent: LocalInfoIntent | null = null
-  if (WEATHER_RE.test(trimmed)) {
-    intent = 'weather'
-  } else if (TRANSIT_RE.test(trimmed)) {
-    intent = 'transit'
-  } else if (ROUTE_RE.test(trimmed)) {
-    intent = 'route'
-  } else if (HOURS_RE.test(trimmed)) {
-    intent = 'hours'
-  } else if (EVENTS_RE.test(trimmed)) {
-    intent = 'events'
-  } else if (NEARBY_RE.test(trimmed)) {
-    intent = 'nearby'
-  } else if (hasSelfReference) {
-    intent = 'local'
+  if (lookup) {
+    if (localWeather || (explicitPlace && WEATHER_RE.test(query))) {
+      intent = 'weather'
+    } else if (ASK_MY_LOCATION_RE.test(query)) {
+      intent = 'local'
+    } else if (hasArea && TRANSIT_RE.test(query)) {
+      intent = 'transit'
+    } else if (hasArea && ROUTE_RE.test(query)) {
+      intent = 'route'
+    } else if (HOURS_RE.test(query)) {
+      intent = 'hours'
+    } else if (hasArea && EVENTS_RE.test(query)) {
+      intent = 'events'
+    } else if (
+      (nearby || (here && /有什么|有哪些|哪里有/.test(query))) &&
+      NEARBY_PLACE_RE.test(query)
+    ) {
+      intent = 'nearby'
+    }
   }
 
-  // 用户明确提及其他城市且未提「我这里/附近」时，不触发本机定位。
+  // 指定城市优先，不能用“东京附近”之类的问法覆盖为设备所在城市。
   const needsSelfLocation =
-    hasSelfReference ||
-    (!explicitPlace && (intent === 'weather' || intent === 'nearby' || intent === 'transit'))
+    !explicitPlace && intent !== null && (localWeather || intent === 'local' || here || selfNearby)
 
   const explicitChartRequest = EXPLICIT_CHART_RE.test(trimmed)
   const wantsChart =
@@ -305,7 +356,7 @@ export const analyzeLocalQuery = (
     hasTabularOrSeriesData(trimmed) ||
     files.some((file) => DATA_FILE_RE.test(file.name))
 
-  const needsLiveWebData = LIVE_MARKET_DATA_RE.test(trimmed)
+  const needsLiveWebData = lookup && LIVE_MARKET_DATA_RE.test(query) && LIVE_LOOKUP_RE.test(trimmed)
 
   return {
     needsSelfLocation,
@@ -835,13 +886,14 @@ export const prepareTurnLocalContext = async ({
   let structured: StructuredLocalInfo | null = null
   let autoSearch = false
 
-  if (autoLocalInfo && analysis.intent && safeForAutoLookup) {
+  const lookupIntent = analysis.intent === 'local' ? null : analysis.intent
+  if (autoLocalInfo && lookupIntent && safeForAutoLookup) {
     if (place?.query) {
       for (const provider of providers) {
-        if (provider.intents.includes(analysis.intent) && provider.available()) {
+        if (provider.intents.includes(lookupIntent) && provider.available()) {
           structured = await provider.lookup({
             place,
-            intent: analysis.intent,
+            intent: lookupIntent,
             locale,
             localDate,
             signal,
@@ -857,9 +909,9 @@ export const prepareTurnLocalContext = async ({
       !structured &&
       !searchAlreadyOn &&
       (place !== null ||
-        analysis.intent === 'events' ||
-        analysis.intent === 'hours' ||
-        analysis.intent === 'weather')
+        lookupIntent === 'events' ||
+        lookupIntent === 'hours' ||
+        lookupIntent === 'weather')
     ) {
       autoSearch = true
     }
@@ -879,8 +931,8 @@ export const prepareTurnLocalContext = async ({
         proactiveCharts || analysis.explicitChartRequest
       )
     )
-  } else if (autoLocalInfo && analysis.intent && (autoSearch || searchAlreadyOn || place)) {
-    promptParts.push(formatLocalLookupGuidance(place, analysis.intent, localDate, locale))
+  } else if (autoLocalInfo && lookupIntent && (autoSearch || searchAlreadyOn || place)) {
+    promptParts.push(formatLocalLookupGuidance(place, lookupIntent, localDate, locale))
   }
   if (searchRecommended) {
     promptParts.push(getLiveSearchOffNotice(locale))

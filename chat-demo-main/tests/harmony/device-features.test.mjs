@@ -100,10 +100,16 @@ const newContext = async (features, initialShare) => {
                 magic: String.fromCharCode(body[0], body[1]),
                 text:
                   header.operation === 'speak-text' ||
+                  (header.operation === 'nearby-share' && !header.value.includes(':image:')) ||
                   (header.operation === 'share-content' && header.value !== 'image')
                     ? new TextDecoder().decode(body)
                     : undefined,
               })
+              if (header.operation === 'nearby-share') {
+                window.nearbyId = header.id
+                post({ type: 'nearby-ready', token: header.value.split(':')[2] })
+                return
+              }
               const status =
                 header.operation === 'speak-text'
                   ? window.speechStatus
@@ -127,6 +133,9 @@ const newContext = async (features, initialShare) => {
             window.deviceLog.push({ operation, value })
             if (operation === 'read') post({ id, status: 0, value: 'test-local-key' })
             if (operation === 'save') post({ id, status: 0, value: '' })
+            if (operation === 'speak-pause' || operation === 'speak-resume') {
+              post({ id, status: window.speechStatus, value: '' })
+            }
             if (operation === 'voice' && value === 'start')
               post({ id, status: window.voiceStartStatus, value: '' })
             if (operation === 'scan') post({ id, ...window.scanReply })
@@ -212,6 +221,9 @@ const newContext = async (features, initialShare) => {
     }
     if (path === '/v1/tools/tts') {
       remoteReadAloudCalls++
+      if (features.readAloud === false) {
+        return route.fulfill({ headers, body: Buffer.alloc(24_000 * 2 * 12) })
+      }
       return route.fulfill({ headers, status: 400, body: 'Unexpected remote speech' })
     }
     assert.equal(path, '/anthropic/v1/messages')
@@ -511,6 +523,20 @@ try {
     .getByRole('button', { name: '合并导入' })
     .click()
   await settings.getByText('没有可合并的新对话').waitFor()
+  // 模拟 513 MiB 的成品 ZIP。在调用 arrayBuffer 或向原生发送二进制前返回超限。
+  await page.evaluate(() => {
+    const size = Object.getOwnPropertyDescriptor(Blob.prototype, 'size').get
+    Object.defineProperty(Blob.prototype, 'size', {
+      configurable: true,
+      get() {
+        return this.type === 'application/zip' ? 513 * 1024 * 1024 : size.call(this)
+      },
+    })
+  })
+  await save.click()
+  await settings.getByText(/鸿蒙单次保存上限为 512 MiB/).waitFor()
+  assert.equal((await log(page)).filter((e) => e.operation === 'save-file').length, 3)
+
   // 模拟序列化后的会话超限，避免测试实际分配大文件。
   await page.evaluate(() => {
     const size = Object.getOwnPropertyDescriptor(Blob.prototype, 'size').get
@@ -696,7 +722,14 @@ try {
   await platform.context.close()
 
   // 1.5.0 搜索、分享与双语音路径从真实界面入口验证。
-  const experience = await newContext({ voice: true, apiVoice: true, readAloud: true, share: true })
+  const experience = await newContext({
+    voice: true,
+    apiVoice: true,
+    readAloud: true,
+    share: true,
+    knockShare: true,
+    gestureShare: true,
+  })
   const featurePage = experience.page
   await featurePage.goto(origin + '/index.html')
   const openSider = () => featurePage.evaluate(() => window.mockWindowAction('sidebar'))
@@ -793,6 +826,21 @@ try {
   })
   await play.click()
   const stop = featurePage.getByRole('button', { name: '停止朗读', exact: true })
+  const pause = featurePage.getByRole('button', { name: '暂停朗读', exact: true })
+  const resume = featurePage.getByRole('button', { name: '继续朗读', exact: true })
+  await pause.click()
+  await resume.waitFor()
+  await featurePage.waitForFunction(() =>
+    window.deviceLog.some((entry) => entry.operation === 'reading-pause')
+  )
+  await featurePage.evaluate(() => {
+    const token = window.deviceLog.find((entry) => entry.operation === 'reading-start').value
+    window.devicePost({ type: 'reading-command', token, action: 'play' })
+  })
+  await pause.waitFor()
+  await featurePage.waitForFunction(() =>
+    window.deviceLog.some((entry) => entry.operation === 'reading-resume')
+  )
   await stop.click()
   await featurePage.waitForFunction(() =>
     window.deviceLog.some((entry) => entry.operation === 'speak-stop')
@@ -810,6 +858,23 @@ try {
     const token = window.deviceLog.filter((entry) => entry.operation === 'speak-text').at(-1).value
     window.devicePost({ type: 'read-aloud', token, status: 0 })
   })
+  await play.waitFor()
+
+  // 控制失败后释放会话，允许重试。
+  await play.click()
+  await pause.waitFor()
+  await featurePage.evaluate(() => {
+    window.speechStatus = -1
+  })
+  await pause.click()
+  await toast(featurePage, '本机朗读失败，请重试。')
+  await play.waitFor()
+  await featurePage.evaluate(() => {
+    window.speechStatus = 0
+  })
+  await play.click()
+  await pause.waitFor()
+  await stop.click()
   await play.waitFor()
 
   const preview = featurePage.getByRole('dialog', { name: '分享预览' })
@@ -838,6 +903,52 @@ try {
   assert.equal(shareFrames[2].value, 'image')
   assert.equal(shareFrames[2].magic.charCodeAt(0), 137)
   assert.equal(shareFrames[2].magic[1], 'P')
+
+  const prepare = preview.getByRole('button', { name: '准备传送' })
+  const lastNearby = async () =>
+    (await log(featurePage)).filter((entry) => entry.operation === 'nearby-share').at(-1)
+  await answerShare.click()
+  await preview.getByLabel('分享方式').selectOption('knock')
+  for (const label of ['分享方式', '分享格式']) {
+    assert(
+      await preview
+        .getByLabel(label)
+        .evaluate((el) => getComputedStyle(el).backgroundImage.includes('radial-gradient'))
+    )
+  }
+  assert.equal(await lastNearby(), undefined)
+  await prepare.click()
+  await preview.getByText(/请将两台/).waitFor()
+  const knock = await lastNearby()
+  assert.match(knock.value, /^knock:text:\d+$/)
+  assert.equal(knock.text, '收到。')
+  await preview.getByRole('button', { name: '取消', exact: true }).click()
+  await prepare.waitFor()
+  await featurePage.waitForFunction(
+    (token) => window.deviceLog.some((e) => e.operation === 'nearby-cancel' && e.value === token),
+    knock.value.split(':')[2]
+  )
+  await preview.getByLabel('分享方式').selectOption('gesture')
+  await preview.getByLabel('分享格式').selectOption('markdown')
+  await prepare.click()
+  await preview.getByText(/请在本机屏幕前/).waitFor()
+  const gesture = await lastNearby()
+  assert.match(gesture.value, /^gesture:markdown:\d+$/)
+  assert.match(gesture.text, /收到。/)
+  const nearbyResult = (status) =>
+    featurePage.evaluate((code) => {
+      window.devicePost({ id: window.nearbyId, status: code, value: '' })
+    }, status)
+  await nearbyResult(3)
+  await preview.getByText(/当前设备无法使用此方式/).waitFor()
+  await preview.getByLabel('分享格式').selectOption('image')
+  await prepare.click()
+  await preview.getByText(/请在本机屏幕前/).waitFor()
+  const image = await lastNearby()
+  assert.match(image.value, /^gesture:image:\d+$/)
+  assert.equal(image.magic.charCodeAt(0), 137)
+  await nearbyResult(0)
+  await preview.waitFor({ state: 'hidden' })
 
   await openSider()
   await featurePage
@@ -1011,7 +1122,8 @@ try {
   await experience.context.close()
 
   // ---------- 设备不支持时隐藏入口 ----------
-  const fallback = await newContext({ voice: false, scan: false, save: true })
+  const fallback = await newContext({ voice: false, scan: false, save: true, readAloud: false })
+  await fallback.page.addInitScript(() => localStorage.setItem('chat-demo:tts-voice', 'stella'))
   await fallback.page.goto(origin + '/index.html')
   await fallback.page.getByText('今天想聊什么？', { exact: true }).waitFor()
   // 不支持语音时，空输入框的右下角不放语音切换键；有内容后才出现发送键
@@ -1031,6 +1143,28 @@ try {
     0
   )
   await fallback.page.getByRole('button', { name: '上传文件', exact: true }).waitFor()
+  // 模拟远端 PCM，系统暂停、页面继续不应二次请求或产生重复计费。
+  const apiButton = (name) => fallback.page.getByRole('button', { name, exact: true })
+  await apiButton('发送').click()
+  await apiButton('朗读').click()
+  await apiButton('暂停朗读').waitFor()
+  await fallback.page.waitForFunction(() =>
+    window.deviceLog.some((entry) => entry.operation === 'reading-start')
+  )
+  const command = (action) =>
+    fallback.page.evaluate((action) => {
+      const token = window.deviceLog.find((entry) => entry.operation === 'reading-start').value
+      window.devicePost({ type: 'reading-command', token, action })
+    }, action)
+  await command('pause')
+  await apiButton('继续朗读').click()
+  await apiButton('暂停朗读').waitFor()
+  await command('stop')
+  await apiButton('朗读').waitFor()
+  await fallback.page.waitForFunction(() =>
+    window.deviceLog.some((entry) => entry.operation === 'reading-end')
+  )
+  assert.equal(fallback.getRemoteReadAloudCalls(), 1)
   assert.deepEqual(fallback.errors, [])
   await fallback.context.close()
   console.log('harmony features regression: OK')

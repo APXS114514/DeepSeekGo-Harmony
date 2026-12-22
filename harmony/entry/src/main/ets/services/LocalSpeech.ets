@@ -7,6 +7,8 @@ interface SpeechTask {
   token: string;
   remaining: string;
   requestId: string;
+  segment: string;
+  paused: boolean;
 }
 
 export class LocalSpeech {
@@ -33,7 +35,7 @@ export class LocalSpeech {
       return DeviceStatus.FAILED;
     }
     this.stop();
-    const task: SpeechTask = { token, remaining: text.trim(), requestId: '' };
+    const task: SpeechTask = { token, remaining: text.trim(), requestId: '', segment: '', paused: false };
     this.task = task;
     try {
       await this.getEngine();
@@ -48,6 +50,30 @@ export class LocalSpeech {
       }
       this.task = null;
       return (error as BusinessError).code ?? DeviceStatus.FAILED;
+    }
+  }
+
+  /** 离线引擎无暂停接口，恢复时从当前短句开头继续，忽略旧请求的迟到回调。 */
+  setPaused(token: string, paused: boolean): number {
+    const task = this.task;
+    if (!task || task.token !== token || !this.engine) {
+      return DeviceStatus.CANCELLED;
+    }
+    if (task.paused === paused) {
+      return DeviceStatus.OK;
+    }
+    task.paused = paused;
+    try {
+      if (paused) {
+        task.requestId = '';
+        this.engine.stop();
+      } else {
+        this.playSegment(task);
+      }
+      return DeviceStatus.OK;
+    } catch {
+      this.stop(token);
+      return DeviceStatus.FAILED;
     }
   }
 
@@ -79,11 +105,12 @@ export class LocalSpeech {
 
   private speakNext(task: SpeechTask): void {
     while (task.remaining) {
-      let count = Math.min(1800, task.remaining.length);
+      let count = Math.min(64, task.remaining.length);
       if (count < task.remaining.length) {
         const part = task.remaining.slice(0, count);
-        const boundary = Math.max(part.lastIndexOf('。'), part.lastIndexOf('\n'), part.lastIndexOf('. '));
-        if (boundary > count / 2) {
+        const boundary = Math.max(part.lastIndexOf('。'), part.lastIndexOf('\n'), part.lastIndexOf('. '),
+          part.lastIndexOf('？'), part.lastIndexOf('！'), part.lastIndexOf('，'), part.lastIndexOf(' '));
+        if (boundary >= 8) {
           count = boundary + 1;
         } else {
           const final = part.charCodeAt(count - 1);
@@ -97,12 +124,17 @@ export class LocalSpeech {
       if (!text) {
         continue;
       }
-      task.requestId = 'local' + (++this.serial);
-      const extraParams: Record<string, Object> = { 'languageContext': 'zh-CN', 'playType': 1 };
-      this.engine?.speak(text, { requestId: task.requestId, extraParams });
+      task.segment = text;
+      this.playSegment(task);
       return;
     }
     this.finish(task, DeviceStatus.OK);
+  }
+
+  private playSegment(task: SpeechTask): void {
+    task.requestId = 'local' + (++this.serial);
+    const extraParams: Record<string, Object> = { 'languageContext': 'zh-CN', 'playType': 1 };
+    this.engine?.speak(task.segment, { requestId: task.requestId, extraParams });
   }
 
   private finish(task: SpeechTask, status: number): void {
@@ -147,9 +179,9 @@ export class LocalSpeech {
     engine.setListener({
       onStart: (): void => {},
       onData: (): void => {},
-      onComplete: (id: string): void => {
+      onComplete: (id: string, result: textToSpeech.CompleteResponse): void => {
         const task = this.task;
-        if (task && task.requestId === id) {
+        if (task && !task.paused && task.requestId === id && result.type === 1) {
           try {
             this.speakNext(task);
           } catch (error) {

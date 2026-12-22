@@ -4,6 +4,7 @@ import { useIsMobile } from '../../app/viewport.js'
 import { useTranslate } from '../../i18n/index.js'
 import type { Session } from '../../services/chat/types.js'
 import { Button } from '../base/Button.js'
+import { IconChevronDownOutline14 } from '../base/icons.js'
 import { ChatInput } from '../chatInput/ChatInput.js'
 import { MessageList } from '../messages/MessageList.js'
 import { MobileHeader } from './MobileHeader.js'
@@ -50,6 +51,7 @@ const SessionComposer = ({
   hidden,
   composerRef,
   showComposer,
+  jumpToLatest,
 }: {
   sessionId: string
   compact: boolean
@@ -57,6 +59,7 @@ const SessionComposer = ({
   hidden: boolean
   composerRef: RefObject<HTMLDivElement>
   showComposer: () => void
+  jumpToLatest?: () => void
 }) => {
   const t = useTranslate()
   const composerId = useId()
@@ -78,6 +81,17 @@ const SessionComposer = ({
       data-composer-collapsed={hidden ? '' : undefined}
       data-content-enter
     >
+      {jumpToLatest && (
+        <button
+          type="button"
+          className={styles.jump}
+          data-glass="floating"
+          onClick={jumpToLatest}
+          aria-label={t('jumpToLatest')}
+        >
+          <IconChevronDownOutline14 />
+        </button>
+      )}
       <div className={styles.composerTrack} ref={input} aria-hidden={hidden || undefined}>
         <div className={styles.trackClip}>
           <div id={composerId} className={styles.composerBody}>

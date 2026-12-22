@@ -1,0 +1,118 @@
+.shortcuts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 0 4px;
+}
+
+.shortcuts button,
+.item,
+.favorite {
+  border: 0;
+  border-radius: 10px;
+  padding: 8px 6px;
+  color: var(--dsw-alias-label-primary);
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+  &:hover {
+    background-color: var(--dsw-specific-sidebar-nav-item-hover);
+  }
+  &:focus-visible {
+    outline: 2px solid var(--dsw-alias-brand-primary);
+    outline-offset: -2px;
+  }
+}
+
+.shortcuts button,
+.item {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  svg {
+    flex-shrink: 0;
+  }
+}
+
+.shortcuts button {
+  font-size: 14px;
+  min-height: 38px;
+  justify-content: center;
+  background-color: var(--dsw-alias-bg-layer-2);
+}
+@media (max-height: 410px) {
+  .shortcuts {
+    margin-bottom: 4px;
+  }
+  .shortcuts button {
+    padding-block: 3px;
+    min-height: 28px;
+  }
+}
+
+.dialog {
+  --modal-max-height: min(640px, 88%);
+  max-height: var(--modal-max-height);
+  width: min(520px, calc(100% - 28px));
+  padding: 16px 18px;
+}
+.body {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+.row {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-height: 36px;
+  > span {
+    margin-right: auto;
+  }
+  input[type='checkbox'] {
+    width: 17px;
+    height: 17px;
+    accent-color: var(--dsw-alias-brand-primary);
+  }
+}
+.item,
+.favorite {
+  min-width: 0;
+  flex: 1;
+  width: 100%;
+  min-height: 42px;
+  span {
+    min-width: 0;
+  }
+  small {
+    margin-left: auto;
+    max-width: 40%;
+    color: var(--dsw-alias-label-secondary);
+  }
+}
+.favorite {
+  display: grid;
+  gap: 4px;
+  span {
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    color: var(--dsw-alias-label-secondary);
+  }
+}
+.field {
+  min-width: 0;
+  flex: 1;
+  padding: 8px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 10px;
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-bg-base);
+  font: inherit;
+}

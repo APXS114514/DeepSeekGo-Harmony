@@ -93,11 +93,23 @@ export const saveSession = async (session: Session, files: StoredFile[] = []): P
   await Promise.all([
     (async () => {
       try {
+        const summaries = tx.objectStore('sessionSummaries')
+        const originals = tx.objectStore('files')
+        const before = await summaries.get(session.id)
+        const current = new Set(summary.fileIds)
         for (const file of files) {
-          await tx.objectStore('files').put(file)
+          // 撤回可能早于前一次保存落盘，忽略待写队列里已移除的附件。
+          if (current.has(file.id)) {
+            await originals.put(file)
+          }
         }
         await tx.objectStore('sessions').put(session)
-        await tx.objectStore('sessionSummaries').put(summary)
+        await summaries.put(summary)
+        for (const id of before?.fileIds ?? []) {
+          if (!current.has(id) && !(await summaries.index('fileIds').count(id))) {
+            await originals.delete(id)
+          }
+        }
       } catch (error) {
         abortTransaction(tx)
         throw error
@@ -321,4 +333,47 @@ export const commitStaging = async (
 export const reportStorageError = (action: string) => (error: unknown) => {
   // eslint-disable-next-line no-console
   console.error(`[storage] ${action} failed`, error)
+}
+
+/** 仅按需统计。清理时在同一读写事务里重查引用，保留所有会话、版本和分支共用的原件。 */
+export const inspectStorage = async (clean = false) => {
+  const tx = (await getDB()).transaction(['sessions', 'files'], clean ? 'readwrite' : 'readonly')
+  const sessions = tx.objectStore('sessions')
+  const files = tx.objectStore('files')
+  const used = new Map<string, boolean>()
+  const stats = { history: 0, images: 0, documents: 0, orphan: 0, count: 0 }
+  try {
+    for (let cursor = await sessions.openCursor(); cursor; cursor = await cursor.continue()) {
+      const session = cursor.value
+      stats.history += new Blob([JSON.stringify(session)]).size
+      for (const message of session.messages) {
+        if (message.role === 'user') {
+          for (const file of message.files) {
+            used.set(file.id, file.isImage)
+          }
+        }
+      }
+    }
+    for (let cursor = await files.openCursor(); cursor; cursor = await cursor.continue()) {
+      const { id, blob } = cursor.value
+      if (used.has(id)) {
+        if (used.get(id)) {
+          stats.images += blob.size
+        } else {
+          stats.documents += blob.size
+        }
+      } else if (clean && cursor.delete) {
+        await cursor.delete()
+      } else {
+        stats.count++
+        stats.orphan += blob.size
+      }
+    }
+    await tx.done
+    return stats
+  } catch (error) {
+    abortTransaction(tx)
+    await tx.done.catch(() => {})
+    throw error
+  }
 }

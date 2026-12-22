@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 
-export type ComposerAction = 'voice' | 'scan'
+export type ComposerAction = 'voice' | 'scan' | 'scan-document'
 
 export const useComposerAction = create<{ pending: ComposerAction | null; seq: number }>(() => ({
   pending: null,

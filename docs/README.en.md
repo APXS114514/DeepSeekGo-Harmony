@@ -39,11 +39,11 @@ The screenshots show only the bundled app interface.
 
 ## Highlights
 
-- **Chat**: streaming replies, DeepThink, web search, local history search, recalling the last turn, chat branches, Markdown, code, math, Mermaid diagrams, and attachments.
-- **HarmonyOS features**: offline voice input and read-aloud, image text recognition, system sharing in both directions, chat export, background reply notifications, system haptics, and home screen shortcuts.
+- **Chat and reading** Stream replies, use DeepThink and web search, branch a chat, find text or jump to a heading. Organize chats with pins, folders and favorites.
+- **HarmonyOS features** Use home screen widgets, offline voice input, background reading, image text recognition, multi-page scanning and reply notifications. Compatible devices also support cross-device capture, knock-to-share, air gesture transfer and automatic left- or right-handed layouts.
 - **Personalization and memory**: custom instructions and personas, plus memory across chats that you can view, edit, or clear at any time.
 - **Every device**: one package for phones, foldables, tablets, and 2-in-1 devices, with light and dark themes, system font scaling, back gestures, and immersive lighting.
-- **Privacy**: chats and memories stay on your device, your API key is kept in the system Asset Store, and the app only talks to `api.deepseek.com`.
+- **Data and privacy** Back up chats, reclaim storage and track usage locally. Backups exclude the API key stored in the system Asset Store.
 
 See [Features](FEATURES.en.md) for the full list.
 
@@ -55,7 +55,7 @@ On first launch, enter your DeepSeek API key in **Settings → Data**.
 
 ## Roadmap
 
-Planned features include home screen widgets, multi-page document scanning, background read-aloud with media controls, cross-device capture, knock-to-share and air gestures, smart holding-hand adaptation, and third-party model APIs. See the [Roadmap](ROADMAP.en.md).
+Third-party model APIs are planned. See the [Roadmap](ROADMAP.en.md).
 
 ## Contribute
 

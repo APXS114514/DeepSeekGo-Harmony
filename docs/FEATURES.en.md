@@ -17,10 +17,28 @@ All features in the current version of Deepseek GO. For changes by version, see 
 - Attach images, PDFs, Office documents, and code files. The per-file limits are 100 MiB for PDF, Word, and PowerPoint, 64 MiB for images, and 32 MiB for plain text, spreadsheets, and ebooks.
 - **Incognito chat.** Turn it on from the new chat screen. Incognito chats skip history and memory and are discarded when you leave. The privacy notice appears at the start of the message list and scrolls with it.
 
+## Organizing and reading
+
+- Pin chats or move them to a folder from the chat menu. Pinning a branch brings the whole group to the top. In **Folders**, filter, select, move or delete multiple chats. Removing a folder returns its chats to the uncategorized list.
+- Star a reply and open it from **Favorites** to return to the original message version. Incognito chats cannot be starred. Recalling a turn keeps other versions and their follow-up messages.
+- Use the find button under the latest prompt or press `Ctrl/⌘+F` to search the current conversation path. Use the arrow buttons, `Shift+Enter` or `Enter` to move between matches. Replies with at least two Markdown headings include a clickable outline.
+
+## Usage and local data
+
+- Under **Settings → Data**, view or clear the last 30 days of input, output, cache hits and cost estimates by model and Beijing date. Statistics cover completed requests reporting usage on this device across all keys since the update, including memory and suggested questions. Incognito chats, speech and file parsing are excluded. Estimates use the built-in [DeepSeek rates](https://api-docs.deepseek.com/quick_start/pricing/) at request start. Refer to your bill for actual charges.
+- Check storage used by chats, images and documents. Cleanup removes only originals with no references from any chat, branch or message version.
+- Backups include chats, branch groups, pins, folders, favorites and local images. Optionally include original documents and personalization. Each chat or attachment can be up to 64 MiB. HarmonyOS saves ZIPs up to 512 MiB. ZIPs are unencrypted and exclude your stored API key. Restore preferences only from a trusted backup. Enabling this option replaces local memories, personas, instructions and preferences even when merging chats.
+
 ## HarmonyOS features
 
+- **Home screen widgets**　Start a chat, use voice input, recognize text or scan a document from the 2×2 widget. The 4×2 widget also opens your three most recent regular chats. Titles are hidden by default. You can show them under Settings → Privacy. Screen capture protection hides titles, and incognito chats never appear.
+- **Cross-device capture**　On a compatible tablet or 2-in-1, open the attachment menu and choose a nearby phone signed in to the same Huawei account. Take photos, scan documents or select gallery images. Returned images upload as attachments to the current draft, up to nine images and 40 MiB per batch. You still send the question yourself.
+- **Knock-to-share and air gestures**　Select a transfer method in the share preview, choose plain text, Markdown or a PNG, then tap Prepare transfer and follow the system prompts. Both devices must support it. Waiting ends after 60 seconds, when you leave the preview or when the app goes into the background. Check the receiving device to confirm delivery.
+- **One-handed layout**　In General → Appearance on phones, choose left or right to move the attachment, voice, send and scroll-to-bottom buttons to that side. The standard layout is the default. Compatible phones can follow your grip automatically. Detection runs only in a narrow foreground window outside fold hover mode. The app stores no grip history.
+
 - **Voice input.** Hold to talk, release to add the transcript to your draft, or swipe up and release to cancel. In **General → Voice**, choose on-device recognition (the default) or the multilingual DeepSeek API. With the API selected, releasing to confirm uploads the recording. Billing is based on audio duration.
-- **Read aloud offline.** On supported devices, choose the offline system voice or a DeepSeek API voice in **General → Voice**.
+- **Background reading.** Choose an on-device or DeepSeek API voice under **General → Voice**. Pause, resume or stop playback. Supported devices also offer media controls from the system panel, lock screen and headphones. Only a generic title appears on the lock screen. On-device voices restart the current phrase. API voices resume from the paused position.
+- **Scan documents.** On supported phones and tablets, choose **Add attachment → Scan documents**. Scan up to nine pages with system cropping, perspective correction and editing. Save as images or PDF where supported, up to 40 MiB per batch. Saving uploads the attachments to the current draft. Send the prompt when ready.
 - **Share a reply or chat.** Open a preview from the reply toolbar or chat menu, then use the system share sheet to send a reply or the current chat branch as plain text, Markdown, or a long image.
 - **Recognize text in an image.** On supported devices, the composer paperclip button opens **Add attachment** with options to upload an image or file, take a photo, or choose from the gallery. Text is recognized on your device and inserted into the composer without uploading the image, and the home screen shortcut still opens the camera or gallery picker directly.
 - **Share to Deepseek GO.** Choose **Share → Deepseek GO** in another app. Text, links, images, and documents appear in a new chat for you to review before sending.

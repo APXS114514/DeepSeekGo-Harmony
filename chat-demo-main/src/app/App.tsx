@@ -12,6 +12,8 @@ import { handleBack, useBackDepth, useBackLayer } from '../services/backStack.js
 import { receiveSharedContent } from './receiveShare.js'
 import { useKeyboardShortcuts } from './shortcuts.js'
 import { useReplyNotifications } from './replyNotifications.js'
+import { useWidgetRecents } from './widgetRecents.js'
+import { useHandLayout } from './useHandLayout.js'
 import { useTheme } from './theme.js'
 import { useMobileViewport, usePreventPageScroll, useResponsiveLayout } from './viewport.js'
 import { useSurfacePresence } from './useSurfacePresence.js'
@@ -62,7 +64,9 @@ export const App = () => {
   const mobileSiderOpen = useMobileSider((state) => state.open) && isMobile
   useBackLayer(mobileSiderOpen, closeMobileSider)
   useKeyboardShortcuts(isMobile)
+  useHandLayout(isMobile)
   useReplyNotifications()
+  useWidgetRecents()
   const mainRef = useRef<HTMLElement>(null)
   const [drawerCoversHeader, setDrawerCoversHeader] = useState(false)
   const searchOpen = useSearchPanel((state) => state.entry !== null)
@@ -160,12 +164,21 @@ export const App = () => {
           if (!value) {
             return
           }
-          // 从回答完成通知回来：等会话列表加载后再打开。
+          // 通知和桌面卡片只按稳定 ID 打开，过期入口不可跳到其他会话。
           void initChat().then(() => {
-            if (useChatStore.getState().activeId !== value) {
+            const state = useChatStore.getState()
+            if (state.importingHistory || !state.ready) {
+              return
+            }
+            if (state.activeId !== value) {
+              if (!state.sessions.some((item) => item.id === value)) {
+                showToast({ key: 'widgetChatUnavailable' })
+                return
+              }
               selectSession(value)
             }
             closeMobileSider()
+            closeSearchPanel()
             closeHistorySearch()
             closeShare()
             closeSettings()
@@ -266,7 +279,11 @@ export const App = () => {
         }
         setIncognito(false)
         newChat()
-        if (action === 'scan' || (action === 'voice' && closingSettings)) {
+        if (
+          action === 'scan' ||
+          action === 'scan-document' ||
+          (action === 'voice' && closingSettings)
+        ) {
           requestComposerAction(action)
         }
       }

@@ -10,12 +10,15 @@
 
 .format {
   display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
   align-items: center;
   justify-content: space-between;
   margin-bottom: 12px;
   color: var(--dsw-alias-label-primary);
 
   select {
+    max-width: 100%;
     border: 1px solid var(--dsw-alias-label-secondary);
     border-radius: 8px;
     padding: 6px 8px;
@@ -23,6 +26,12 @@
     background: var(--dsw-alias-bg-layer-2);
     font: inherit;
   }
+}
+
+.hint {
+  margin: 0 0 12px;
+  font-size: 13px;
+  color: var(--dsw-alias-label-secondary);
 }
 
 .preview {

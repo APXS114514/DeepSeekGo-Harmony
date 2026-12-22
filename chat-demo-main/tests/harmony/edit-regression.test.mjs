@@ -333,6 +333,26 @@ try {
   await page.getByText(firstPrompt, { exact: true }).waitFor()
   await page.getByText('这是正式回答。', { exact: true }).waitFor()
   assert.equal(await done.getAttribute('aria-expanded'), 'false')
+  // 撤回旧提问只移除当前轮，编辑后的兄弟版本及已有草稿都要保留。
+  await page.getByRole('button', { name: '撤回上一轮', exact: true }).click()
+  await page.getByText(revisedPrompt, { exact: true }).waitFor()
+  await page.getByText('修改后的回答。', { exact: true }).waitFor()
+  assert.equal(await composer.inputValue(), firstPrompt + '\n\n原有输入草稿')
+  await page.waitForFunction(
+    () =>
+      new Promise((resolve) => {
+        const open = indexedDB.open('chat-demo')
+        open.onsuccess = () => {
+          const db = open.result
+          const all = db.transaction('sessions').objectStore('sessions').getAll()
+          all.onsuccess = () => {
+            const messages = all.result[0]?.messages
+            resolve(messages?.length === 2 && messages[0].content === '修改后的问题')
+            db.close()
+          }
+        }
+      })
+  )
   assert.deepEqual(runtimeErrors, [])
   process.stdout.write(
     'PASS: incremental thinking tail, auto-collapse, manual disclosure, keyboard-safe editing in compact and medium layouts, cancel/send, preserved draft and previous branch\n'

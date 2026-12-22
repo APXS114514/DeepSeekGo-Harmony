@@ -37,6 +37,9 @@ import {
   type SelectMessageVersion,
 } from './BranchSwitcher.js'
 import styles from './AssistantMessage.module.css'
+import { favoriteIds, toggleFavorite, useOrganizer } from '../../services/chat/organizer.js'
+import { OrganizerIcon } from '../base/OrganizerIcon.js'
+import { AnswerOutline } from './ReadingTools.js'
 
 const TOP_UP_URL = 'https://platform.deepseek.com/top_up'
 
@@ -65,6 +68,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   const suggestionsEnabled = useSettings((state) => state.suggestedQuestions)
   const searchEnabled = useSettings((state) => state.search)
   const sharing = useDeviceFeatures((state) => state.share)
+  const saved = useOrganizer((state) => favoriteIds(state, sessionId).includes(message.id))
   const view = useReplyView(message, streaming)
   const panelEntry = useSearchPanel((state) => state.entry)
   const notice = streaming ? null : describeReply(message)
@@ -77,13 +81,18 @@ export const AssistantMessage = memo(function AssistantMessage({
   const copyText = responseText || notice?.text
   const waiting = streaming && view.steps.length === 0 && !view.answer && !message.thinking
   const localContext = refused ? undefined : message.localContext
+  // 开放搜索工具不代表模型实际查到了结果。
+  const searchedPlace =
+    localContext?.autoSearch && view.searchResults.length > 0
+      ? localContext.locationLabel
+      : undefined
   const hasLocalMeta = Boolean(
     localContext &&
     ((localContext.locationSource === 'auto' && localContext.locationLabel) ||
       localContext.structuredSource ||
       localContext.locationFallback ||
       localContext.searchRecommended ||
-      (localContext.autoSearch && localContext.locationLabel))
+      searchedPlace)
   )
   const fallbackKey =
     localContext?.locationFallback === 'denied'
@@ -132,9 +141,9 @@ export const AssistantMessage = memo(function AssistantMessage({
                 localContext.structuredSource.name
               )}
             </span>
-          ) : localContext.autoSearch && localContext.locationLabel ? (
+          ) : searchedPlace ? (
             <span className={styles.localChip}>
-              {t('localContextAutoSearch', { place: localContext.locationLabel })}
+              {t('localContextAutoSearch', { place: searchedPlace })}
             </span>
           ) : null}
           {localContext.locationFallback ? (
@@ -168,6 +177,7 @@ export const AssistantMessage = memo(function AssistantMessage({
           ) : null}
         </div>
       ) : null}
+      {answer && !streaming ? <AnswerOutline /> : null}
       {answer ? (
         <Markdown
           className="ds-assistant-message-main-content"
@@ -245,9 +255,18 @@ export const AssistantMessage = memo(function AssistantMessage({
       {streaming ? null : (
         <div className={styles.bottom}>
           <BranchSwitcher versions={versions} disabled={busy} onSelect={onSelectVersion} />
-          <div className={clsx(styles.actions, isLast && styles.alwaysShow)}>
+          <div className={clsx(styles.actions, isLast && styles.alwaysShow)} data-glass="tools">
             {copyText ? (
               <CopyButton text={copyText} drag={__HARMONY_APP__ && !!responseText} />
+            ) : null}
+            {answer?.text && !ephemeral ? (
+              <IconButton
+                icon={<OrganizerIcon name="star" filled={saved} />}
+                tooltip={t(saved ? 'unfavoriteAnswer' : 'favoriteAnswer')}
+                aria-pressed={saved}
+                tooltipPlacement="bottom"
+                onClick={() => toggleFavorite(sessionId, message.id)}
+              />
             ) : null}
             {__HARMONY_APP__ && sharing && responseText && !refused ? (
               <IconButton

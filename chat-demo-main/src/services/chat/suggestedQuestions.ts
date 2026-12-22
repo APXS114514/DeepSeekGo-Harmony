@@ -11,7 +11,8 @@ export const requestSuggestedQuestions = async (
   locale: Locale,
   question: string,
   answer: string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  countUsage: boolean
 ): Promise<string[]> => {
   let text = ''
   let completed = false
@@ -34,7 +35,8 @@ export const requestSuggestedQuestions = async (
       max_tokens: 384,
       tools: [],
     },
-    signal
+    signal,
+    countUsage
   )) {
     if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {
       text += event.delta.text

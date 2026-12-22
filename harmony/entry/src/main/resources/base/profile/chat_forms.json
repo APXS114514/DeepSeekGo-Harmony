@@ -1,0 +1,19 @@
+{
+  "forms": [
+    {
+      "name": "ChatActions",
+      "displayName": "$string:card_name",
+      "description": "$string:card_description",
+      "src": "./ets/widget/ChatCard.ets",
+      "uiSyntax": "arkts",
+      "isDynamic": true,
+      "isDefault": true,
+      "colorMode": "auto",
+      "enableBlurBackground": true,
+      "updateEnabled": true,
+      "updateDuration": 2,
+      "defaultDimension": "2*2",
+      "supportDimensions": ["2*2", "2*4"]
+    }
+  ]
+}

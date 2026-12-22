@@ -1,4 +1,5 @@
 import type { ScanSourceLabels } from './ScanSourceMenu';
+import type { RemoteLabels, RemoteResult } from './RemoteImages';
 
 export interface NativeMenuOption {
   key: string;
@@ -41,6 +42,8 @@ export interface NativeSheetPayload {
 }
 
 export interface NativeUiPresenter {
+  scanDocument: () => Promise<string[] | null>;
+  remoteImages: (labels: RemoteLabels) => Promise<RemoteResult>;
   scanSource: (labels: ScanSourceLabels) => Promise<string | null>;
   menu: (payload: NativeMenuPayload) => Promise<string | null>;
   confirm: (payload: NativeConfirmPayload) => Promise<boolean | null>;

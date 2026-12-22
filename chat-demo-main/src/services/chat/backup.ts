@@ -31,7 +31,8 @@ const enqueueBackup = <T>(run: () => Promise<T>): Promise<T> => {
 const backupFileName = (date: Date) => `deepseek_data-${formatDate(date)}.zip`
 
 /** 导出为历史会话导出格式的 ZIP，可再次导入。 */
-export const exportHistory = (): Promise<{ name: string; blob: Blob }> =>
+export type BackupOptions = { documents?: boolean; profile?: boolean; limit?: number }
+export const exportHistory = (options: BackupOptions = {}): Promise<{ name: string; blob: Blob }> =>
   enqueueBackup(async () => {
     await waitForDeletions()
     // 列表和已加载内容保留导出开始时的快照；未打开的会话逐条读取，不填满详情缓存。
@@ -51,7 +52,7 @@ export const exportHistory = (): Promise<{ name: string; blob: Blob }> =>
     }
     const { exportArchive } = await import('./history/exportArchive.js')
     const now = new Date()
-    const blob = await exportArchive(readSessions(), loadAttachment)
+    const blob = await exportArchive(readSessions(), loadAttachment, options)
     return { name: backupFileName(now), blob }
   })
 
@@ -61,16 +62,23 @@ export const exportHistory = (): Promise<{ name: string; blob: Blob }> =>
 export const importHistory = (
   file: File,
   mode: HistoryImportMode,
-  onProgress?: (percent: number) => void
+  onProgress?: (percent: number) => void,
+  withProfile = false
 ): Promise<number> =>
   enqueueBackup(async () => {
     const { checkArchiveFormat, importArchive } = await import('./history/importArchive.js')
     const archive = await checkArchiveFormat(file)
-    return updateHistory(() => importArchive(archive, onProgress), mode)
+    return updateHistory(() => importArchive(archive, onProgress, withProfile), mode)
   })
 
 /** 确认删除后调用：以空历史原子替换全部本地会话与附件，保留 API Key 和其他设置。 */
 export const clearHistory = (): Promise<void> =>
   enqueueBackup(async () => {
-    await updateHistory(async () => {}, 'replace')
+    await updateHistory(async () => undefined, 'replace')
+  })
+
+export const inspectHistoryStorage = (clean = false) =>
+  enqueueBackup(async () => {
+    await waitForDeletions()
+    return db.inspectStorage(clean)
   })

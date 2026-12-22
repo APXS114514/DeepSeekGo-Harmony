@@ -1,5 +1,6 @@
 import { translate, type TranslationMessage } from '../../i18n/index.js'
 import { readMessageEvent } from './parseEvent.js'
+import { collectUsage } from './usage.js'
 import { readServerSentEvents } from './sse.js'
 import type {
   ApiErrorBody,
@@ -219,8 +220,10 @@ const hasFile = (body: CreateMessageRequest) =>
 export async function* streamMessage(
   apiKey: string,
   body: CreateMessageRequest,
-  signal: AbortSignal
+  signal: AbortSignal,
+  countUsage = true
 ): AsyncGenerator<MessageStreamEvent> {
+  const collect = countUsage ? collectUsage(body.model) : null
   const response = await request(`${ANTHROPIC_BASE_URL}/messages`, {
     method: 'POST',
     headers: {
@@ -258,6 +261,7 @@ export async function* streamMessage(
     if (!event) {
       continue
     }
+    collect?.(event.type, payload)
     yield event
     if (event.type === 'message_stop') {
       return

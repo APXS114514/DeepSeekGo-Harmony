@@ -1,5 +1,7 @@
 import * as db from '../db.js'
-import type { Session } from '../types.js'
+import { restoreOrganizer, type Organizer } from '../organizer.js'
+import { readProfile } from './profile.js'
+import type { Session, HistoryImportMode, SessionSummary } from '../types.js'
 import { BackupError, fail } from './errors.js'
 import type { SessionIndexEntry } from './format.js'
 import { INDEX_PATH, MANIFEST_PATH, USER_PATH, parseSessionPath, sessionFilesDir } from './paths.js'
@@ -66,7 +68,9 @@ const readJson = async (entry: ArchiveEntry): Promise<unknown> => {
  * 检查 ZIP 格式、首个 manifest 条目及格式版本。
  * 校验失败时保留正在生成的回答和现有暂存数据。
  */
-export const checkArchiveFormat = async (file: File): Promise<OpenArchive> => {
+export const checkArchiveFormat = async (
+  file: File
+): Promise<OpenArchive & { extended: boolean }> => {
   if (!(await isZipFile(file))) {
     fail('backupUnrecognized')
   }
@@ -76,8 +80,8 @@ export const checkArchiveFormat = async (file: File): Promise<OpenArchive> => {
       if (entry.path !== MANIFEST_PATH) {
         fail('backupUnrecognized')
       }
-      checkManifest(await readJson(entry))
-      return archive
+      const extended = checkManifest(await readJson(entry))
+      return { ...archive, extended }
     }
   } catch (error) {
     throw error instanceof ArchiveError ? new BackupError('backupIncomplete') : error
@@ -92,11 +96,15 @@ export const checkArchiveFormat = async (file: File): Promise<OpenArchive> => {
  * 调用方负责提交或清理暂存；进度包含会话、图片和归档元数据。
  */
 export const importArchive = async (
-  archive: OpenArchive,
-  onProgress?: (percent: number) => void
-): Promise<void> => {
+  archive: OpenArchive & { extended: boolean },
+  onProgress?: (percent: number) => void,
+  withProfile = false
+) => {
+  const organization: Organizer = { pinned: [], folders: [], assigned: {}, favorites: {} }
+  let applyProfile: (() => void) | undefined
+  let hasExtras = false
   const imported = new Set<string>()
-  const images = new Map<string, string>()
+  const originals = new Map<string, string>()
   const sessionsByFile = new Map<string, Set<string>>()
   // 同一张图出现在多个会话目录时，暂存批次与已写入的原件一起去重。
   const stored = new Map<string, string>()
@@ -147,20 +155,49 @@ export const importArchive = async (
         // 进入暂存前已校验 manifest，继续校验条目大小和 CRC。
         await skipEntry(entry)
       } else if (path === USER_PATH && !index && imported.size === 0) {
-        // 账号信息（已脱敏）不导入；文件可能缺失。
-        await skipEntry(entry)
+        if (!archive.extended) {
+          await skipEntry(entry)
+        } else {
+          if (hasExtras) {
+            fail('backupIncomplete')
+          }
+          hasExtras = true
+          const extras = (await readJson(entry)) as { folders?: unknown; profile?: unknown }
+          if (!Array.isArray(extras?.folders)) {
+            return fail('backupIncomplete')
+          }
+          organization.folders = extras.folders.filter(
+            (name): name is string => typeof name === 'string'
+          )
+          if (withProfile && extras.profile !== undefined) {
+            applyProfile = readProfile(extras.profile)
+          }
+        }
       } else if (sessionId !== null && !index) {
         if (sessionBatchBytes + entry.size > SESSION_BATCH_BYTES) {
           await flushSessions()
         }
-        const local = toLocalSession(readSessionFile(await readJson(entry)))
+        const data = readSessionFile(await readJson(entry))
+        const local = toLocalSession(data, archive.extended)
         if (local.session.id !== sessionId || imported.has(sessionId)) {
           fail('backupIncomplete')
         }
+        if (data.pinned) {
+          organization.pinned.push(sessionId)
+        }
+        if (data.folder) {
+          organization.assigned[sessionId] = data.folder
+        }
+        if (data.favorites?.length) {
+          const selected = new Set(data.favorites)
+          organization.favorites[sessionId] = data.messages
+            .filter((m) => m.role === 'ASSISTANT' && selected.has(m.id))
+            .map((m) => String(m.id))
+        }
         imported.add(sessionId)
         currentSessionId = sessionId
-        for (const [imagePath, id] of local.images) {
-          images.set(imagePath, id)
+        for (const [imagePath, id] of local.originals) {
+          originals.set(imagePath, id)
         }
         for (const message of local.session.messages) {
           if (message.role === 'user') {
@@ -176,7 +213,10 @@ export const importArchive = async (
         }
         sessionBatch.push(local.session)
         sessionBatchBytes += entry.size
-        if (sessionBatch.length >= SESSION_BATCH_COUNT || sessionBatchBytes >= SESSION_BATCH_BYTES) {
+        if (
+          sessionBatch.length >= SESSION_BATCH_COUNT ||
+          sessionBatchBytes >= SESSION_BATCH_BYTES
+        ) {
           await flushSessions()
         }
       } else if (path === INDEX_PATH && !index) {
@@ -187,7 +227,7 @@ export const importArchive = async (
           : currentSessionId && path.startsWith(sessionFilesDir(currentSessionId))
       ) {
         // 没有被引用的条目不保存，引用了但缺失的图片只展示文件名。
-        const id = images.get(path)
+        const id = originals.get(path)
         await (id === undefined ? skipEntry(entry) : saveImage(entry, id))
       } else {
         fail('backupIncomplete')
@@ -224,4 +264,22 @@ export const importArchive = async (
   }
   await db.updateStagingFileTypes(stored, affectedSessions)
   onProgress?.(100)
+  // 合并不覆盖本地同 ID 会话的收藏、置顶或归档。
+  return (summaries: SessionSummary[], mode: HistoryImportMode) => {
+    const added = new Set(summaries.map((s) => s.id))
+    restoreOrganizer(
+      {
+        folders: organization.folders,
+        pinned: organization.pinned.filter((id) => added.has(id)),
+        assigned: Object.fromEntries(
+          Object.entries(organization.assigned).filter(([id]) => added.has(id))
+        ),
+        favorites: Object.fromEntries(
+          Object.entries(organization.favorites).filter(([id]) => added.has(id))
+        ),
+      },
+      mode
+    )
+    applyProfile?.()
+  }
 }

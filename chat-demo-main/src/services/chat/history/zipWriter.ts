@@ -34,7 +34,10 @@ const entryName = (name: string) => {
 }
 
 /** STORE 流式写入；成品必须能再次导入。 */
-export const writeArchive = async (entries: { name: string; blob: Blob }[]): Promise<Blob> => {
+export const writeArchive = async (
+  entries: { name: string; blob: Blob }[],
+  limit = Infinity
+): Promise<Blob> => {
   if (entries.length >= ZIP64_COUNT) {
     fail('backupTooLarge')
   }
@@ -60,6 +63,9 @@ export const writeArchive = async (entries: { name: string; blob: Blob }[]): Pro
 
   // STORE 的本地头和数据描述符合计与目录记录等长。
   const expectedSize = total + 2 * directorySize + 22
+  if (expectedSize > limit) {
+    fail('backupDeviceLimit')
+  }
   const chunks: Blob[] = []
   let size = 0
   let completed = false

@@ -36,6 +36,7 @@ import {
   DeviceStatus,
   requestNotificationPermission,
   saveDeviceFile,
+  MAX_DEVICE_SAVE_BYTES,
   setDeviceWindowPrivacy,
   triggerDeviceHaptic,
   useDeviceFeatures,
@@ -59,8 +60,11 @@ import {
   setSuggestedQuestions,
   setGenerationOptions,
   setImmersiveLight,
+  setHandPreference,
+  type HandPreference,
   setHideComposerOnScroll,
   setReplyNotify,
+  setWidgetTitles,
   setLocale,
   setLocation,
   setThemePreference,
@@ -76,7 +80,9 @@ import { Button } from '../base/Button.js'
 import { Modal } from '../base/Modal.js'
 import { Select, type SelectOption } from '../base/Select.js'
 import { showToast } from '../base/toastState.js'
+import { HistoryStorage } from './HistoryStorage.js'
 import { ApiBalance } from './ApiBalance.js'
+import { UsageDetails } from './UsageDetails.js'
 import { ApiKeyConfirm, ApiKeyField, useApiKeyEditor } from './ApiKeyField.js'
 import { AccentSetting } from './AccentSetting.js'
 import { PersonalizationSettings } from './PersonalizationSettings.js'
@@ -465,15 +471,17 @@ const SettingsContent = ({
                     </>
                   )
                 ) : item.value === 'personal' ? (
-                  <PersonalizationSettings />
+                  <PersonalizationSettings key={historyImport.profileRevision} />
                 ) : item.value === 'privacy' ? (
                   <PrivacySetting />
                 ) : (
                   <>
                     <ApiKeyField editor={apiKeyEditor} active={isActive} />
                     <ApiBalance apiKey={apiKeyEditor.apiKey} active={isActive} />
+                    <UsageDetails active={isActive} />
                     <ImportHistory historyImport={historyImport} disabled={historyBusy} />
                     <ExportHistory disabled={historyBusy} />
+                    <HistoryStorage disabled={historyBusy} />
                     <SettingCell
                       label={t('deleteAllSessions')}
                       status={null}
@@ -513,6 +521,7 @@ const GeneralSettingsPage = ({ page }: { page: GeneralPage['value'] }) => {
             <>
               <AccentSetting />
               <ImmersiveLightSetting />
+              <HandLayoutSetting />
             </>
           ) : null}
         </>
@@ -975,6 +984,7 @@ const ImportConfirm = ({
   historyImport: ReturnType<typeof useHistoryImport>
 }) => {
   const t = useTranslate()
+  const [withProfile, setWithProfile] = useState(false)
   return (
     <Modal
       title={t('historyImportConfirmTitle')}
@@ -988,17 +998,24 @@ const ImportConfirm = ({
           <Button
             variant="dangerOutlined"
             size="m"
-            onClick={() => void historyImport.confirm('replace')}
+            onClick={() => void historyImport.confirm('replace', withProfile)}
           >
             {t('historyImportReplace')}
           </Button>
-          <Button size="m" onClick={() => void historyImport.confirm('merge')}>
+          <Button size="m" onClick={() => void historyImport.confirm('merge', withProfile)}>
             {t('historyImportMerge')}
           </Button>
         </div>
       }
     >
       <div className={styles.importConfirmText}>{t('historyImportConfirmDescription')}</div>
+      <SettingsSwitch
+        className={styles.cell}
+        label={t('restoreProfile')}
+        description={t('restoreProfileHint')}
+        checked={withProfile}
+        onChange={setWithProfile}
+      />
     </Modal>
   )
 }
@@ -1054,6 +1071,41 @@ const ThemeSetting = () => {
   )
 }
 
+const HandLayoutSetting = () => {
+  const t = useTranslate()
+  const phone = useDeviceFeatures((state) => state.phone)
+  const supported = useDeviceFeatures((state) => state.holdingHand)
+  const unavailable = useDeviceFeatures((state) => state.hand === 'unavailable')
+  const mode = useSettings((state) => state.handPreference)
+  if (!phone) {
+    return null
+  }
+  const options: SelectOption<HandPreference>[] = [
+    { value: 'standard', label: t('handStandard') },
+    { value: 'left', label: t('handLeft') },
+    { value: 'right', label: t('handRight') },
+  ]
+  if (supported) {
+    options.push({ value: 'auto', label: t('handAuto') })
+  }
+  return (
+    <SettingCell
+      label={t('handLayout')}
+      status={{
+        key: mode === 'auto' && (!supported || unavailable) ? 'handUnavailable' : 'handHint',
+      }}
+      action={
+        <Select
+          ariaLabel={t('handLayout')}
+          value={mode === 'auto' && !supported ? 'standard' : mode}
+          options={options}
+          onChange={setHandPreference}
+        />
+      }
+    />
+  )
+}
+
 const ImmersiveLightSetting = () => {
   const t = useTranslate()
   const immersiveLight = useSettings((state) => state.immersiveLight)
@@ -1070,6 +1122,8 @@ const ImmersiveLightSetting = () => {
 
 const PrivacySetting = () => {
   const t = useTranslate()
+  const widgets = useDeviceFeatures((state) => state.widgets)
+  const showTitles = useSettings((state) => state.widgetTitles)
   const enabled = useDeviceFeatures((state) => state.windowPrivacy)
   const updating = useDeviceFeatures((state) => state.updatingWindowPrivacy)
   return (
@@ -1088,6 +1142,16 @@ const PrivacySetting = () => {
           })
         }}
       />
+      {widgets ? (
+        <SettingsSwitch
+          className={styles.cell}
+          label={t('widgetTitles')}
+          description={t('widgetTitlesHint')}
+          checked={showTitles && enabled === false}
+          disabled={enabled !== false || updating}
+          onChange={setWidgetTitles}
+        />
+      ) : null}
       <AutoLocationSetting />
     </>
   )
@@ -1181,6 +1245,7 @@ const useHistoryImport = (open: boolean) => {
   const [progress, setProgress] = useState<number | null>(null)
   const [status, setStatus] = useState<Status>(null)
   const importing = useRef(false)
+  const [profileRevision, setProfileRevision] = useState(0)
 
   useEffect(() => {
     if (!open) {
@@ -1188,7 +1253,7 @@ const useHistoryImport = (open: boolean) => {
     }
   }, [open])
 
-  const confirm = async (mode: HistoryImportMode) => {
+  const confirm = async (mode: HistoryImportMode, withProfile: boolean) => {
     if (!file || importing.current) {
       return
     }
@@ -1198,7 +1263,11 @@ const useHistoryImport = (open: boolean) => {
     setProgress(null)
     setStatus(null)
     try {
-      const count = await importHistory(file, mode, setProgress)
+      const count = await importHistory(file, mode, setProgress, withProfile)
+      // 已预渲染的个性化页还持有输入框旧值，恢复后重新加载表单。
+      if (withProfile) {
+        setProfileRevision((value) => value + 1)
+      }
       if (mode === 'merge' && count === 0) {
         setStatus({ key: 'historyImportNoNew' })
       } else {
@@ -1215,7 +1284,16 @@ const useHistoryImport = (open: boolean) => {
     }
   }
 
-  return { file, busy, progress, status, select: setFile, cancel: () => setFile(null), confirm }
+  return {
+    file,
+    busy,
+    progress,
+    status,
+    profileRevision,
+    select: setFile,
+    cancel: () => setFile(null),
+    confirm,
+  }
 }
 
 const ImportHistory = ({
@@ -1287,15 +1365,24 @@ const ExportHistory = ({ disabled }: { disabled: boolean }) => {
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState<Status>(null)
 
+  const [documents, setDocuments] = useState(false)
+  const [profile, setProfile] = useState(false)
+
   const onExport = async () => {
     setBusy(true)
     setStatus(null)
     try {
-      const { name, blob } = await exportHistory()
+      const { name, blob } = await exportHistory({
+        documents,
+        profile,
+        limit: __HARMONY_APP__ ? MAX_DEVICE_SAVE_BYTES : Infinity,
+      })
       if (__HARMONY_APP__) {
         const result = await saveDeviceFile(name, blob)
         if (result === DeviceStatus.ok) {
           showToast({ key: 'harmonySaveDone' })
+        } else if (result === DeviceStatus.tooLarge) {
+          setStatus({ key: 'backupDeviceLimit', error: true })
         } else if (result !== DeviceStatus.cancelled) {
           setStatus({ key: 'harmonySaveFailed', error: true })
         }
@@ -1315,22 +1402,40 @@ const ExportHistory = ({ disabled }: { disabled: boolean }) => {
   }
 
   return (
-    <SettingCell
-      label={t('exportAllLabel')}
-      description={t('historyExportDescription')}
-      status={status}
-      action={
-        <Button
-          variant="outlined"
-          size="m"
-          className={styles.cellButton}
-          disabled={disabled || busy || empty}
-          onClick={() => void onExport()}
-        >
-          <IconDownloadOutline16 />
-          {t(__HARMONY_APP__ ? 'harmonySaveFile' : 'exportAllDownload')}
-        </Button>
-      }
-    />
+    <>
+      <SettingsSwitch
+        className={styles.cell}
+        label={t('backupDocuments')}
+        description={t('backupDocumentsHint')}
+        checked={documents}
+        disabled={disabled || busy}
+        onChange={setDocuments}
+      />
+      <SettingsSwitch
+        className={styles.cell}
+        label={t('backupProfile')}
+        description={t('backupProfileHint')}
+        checked={profile}
+        disabled={disabled || busy}
+        onChange={setProfile}
+      />
+      <SettingCell
+        label={t('exportAllLabel')}
+        description={t('historyExportDescription')}
+        status={status}
+        action={
+          <Button
+            variant="outlined"
+            size="m"
+            className={styles.cellButton}
+            disabled={disabled || busy || (empty && !profile)}
+            onClick={() => void onExport()}
+          >
+            <IconDownloadOutline16 />
+            {t(__HARMONY_APP__ ? 'harmonySaveFile' : 'exportAllDownload')}
+          </Button>
+        }
+      />
+    </>
   )
 }

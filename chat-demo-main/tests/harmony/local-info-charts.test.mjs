@@ -19,13 +19,17 @@ const media = {
   '.png': 'image/png',
 }
 
-const sse = (text, title = '本地信息测试') =>
+const sse = (text, tools = []) =>
   [
     { type: 'message_start', message: { id: 'mock', content: [] } },
-    { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
-    { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } },
-    { type: 'content_block_stop', index: 0 },
-    { type: 'message_delta', delta: { stop_reason: 'end_turn', title } },
+    ...tools.flatMap((block, index) => [
+      { type: 'content_block_start', index, content_block: block },
+      { type: 'content_block_stop', index },
+    ]),
+    { type: 'content_block_start', index: tools.length, content_block: { type: 'text', text: '' } },
+    { type: 'content_block_delta', index: tools.length, delta: { type: 'text_delta', text } },
+    { type: 'content_block_stop', index: tools.length },
+    { type: 'message_delta', delta: { stop_reason: 'end_turn', title: '本地信息测试' } },
     { type: 'message_stop' },
   ]
     .map((frame) => `event: ${frame.type}\ndata: ${JSON.stringify(frame)}\n\n`)
@@ -106,7 +110,7 @@ const createHarness = async ({
 } = {}) => {
   const chats = []
   const weatherCalls = []
-  let nextReply = '收到。'
+  let nextReply = sse('收到。')
   let weatherMode = 'ok'
 
   const context = await browser.newContext({
@@ -276,7 +280,7 @@ const createHarness = async ({
       })
     }
     chats.push(request.postDataJSON())
-    return route.fulfill({ headers, contentType: 'text/event-stream', body: sse(nextReply) })
+    return route.fulfill({ headers, contentType: 'text/event-stream', body: nextReply })
   })
 
   const page = await context.newPage()
@@ -288,8 +292,8 @@ const createHarness = async ({
     page,
     chats,
     weatherCalls,
-    setReply: (value) => {
-      nextReply = value
+    setReply: (value, tools) => {
+      nextReply = sse(value, tools)
     },
     setWeatherMode: (mode) => {
       weatherMode = mode
@@ -313,6 +317,74 @@ const closeSettings = async (page, dialog) => {
 }
 
 try {
+  // 开启定位也不能把代码、设备、概念问题或指定地点当成用户所在地。
+  {
+    const h = await createHarness({ storage: { 'chat-demo:auto-location': 'true' } })
+    const { page, chats, weatherCalls } = h
+    const ask = async (question) => {
+      const answer = '测试回答编号' + chats.length + '。'
+      h.setReply(answer)
+      await page.locator('textarea').fill(question)
+      await page.getByRole('button', { name: '发送', exact: true }).click()
+      await page.getByText(answer, { exact: true }).waitFor()
+      return chats.at(-1)
+    }
+    const reminder = (req) =>
+      req.messages.findLast((m) => m.role === 'latest_reminder')?.content ?? ''
+    const lastUser = (req) => req.messages.findLast((m) => m.role === 'user').content
+    const usesSearch = (req) => req.tools?.some((tool) => tool.type === 'deepseek_web_search')
+    for (const question of [
+      '我这段代码为什么会报错',
+      '我这里有一个本地文件，怎么备份？',
+      '我这里有一份医院检查报告',
+      '怎么从附近设备添加图片',
+      '手机电池温度多少正常',
+      '天气预报是怎么做出来的？',
+      '为什么地铁能跑这么快',
+      '帮我解释汇率是什么意思',
+      '汇率是什么',
+      '帮我写一份活动策划案',
+      'How do I run this locally?',
+      'Why does this function return a temperature here?',
+      'Show me how to handle events in JavaScript',
+      '不要定位，明天天气怎么样',
+    ]) {
+      const req = await ask(question)
+      assert.equal(await page.evaluate(() => window.__locationRequests.length), 0, question)
+      assert.equal(weatherCalls.length, 0, question)
+      assert(!reminder(req).includes('杭州'), question)
+      assert.equal(lastUser(req), question)
+      assert(!usesSearch(req), question)
+      assert.equal(await page.locator('[data-local-context]').count(), 0, question)
+    }
+    const explicit = await ask('东京附近有什么好吃的？')
+    assert.equal(await page.evaluate(() => window.__locationRequests.length), 0)
+    assert(!reminder(explicit).includes('杭州'))
+    assert(lastUser(explicit).includes('东京'))
+    assert(usesSearch(explicit))
+    // 模拟回复没有调用搜索工具，不能显示“已自动查询”。
+    assert.equal(await page.locator('[data-local-context]').count(), 0)
+    const nearby = await ask('附近有什么餐厅？')
+    assert(reminder(nearby).includes('杭州'))
+    assert.equal(await page.evaluate(() => window.__locationRequests.length), 1)
+    await page.getByText('模糊定位：浙江省杭州市西湖区').waitFor()
+    const ordinary = await ask('我这次想问的是如何读取本地缓存')
+    assert(!reminder(ordinary).includes('杭州'))
+    assert(!usesSearch(ordinary))
+    assert.equal(await page.locator('[data-local-context]').count(), 1)
+    const weather = await ask('我这里未来三天天气怎么样，画个折线图')
+    assert(lastUser(weather).includes('Open-Meteo'))
+    assert.match(
+      await page.locator('[data-local-context]').last().innerText(),
+      /数据来源：\s*Open-Meteo/
+    )
+    const here = await ask('我现在在哪个城市？')
+    assert(reminder(here).includes('杭州'))
+    assert(!usesSearch(here))
+    assert.equal(lastUser(here), '我现在在哪个城市？')
+    await h.context.close()
+  }
+
   // ---------- 1. 按需自动定位设置、授权失败与成功、结构化天气与折线图 ----------
   {
     const h = await createHarness()
@@ -556,10 +628,35 @@ try {
 
     // 1e. 结构化天气接口失败时自动回退到 deepseek_web_search
     h.setWeatherMode('fail')
-    h.setReply('已通过联网搜索获取宁波天气。')
+    h.setReply('已通过联网搜索获取宁波天气。', [
+      {
+        type: 'server_tool_use',
+        id: 'weather-search',
+        name: 'deepseek_web_search',
+        kind: 'search',
+        input: { action: 'search', queries: ['宁波天气'] },
+      },
+      {
+        type: 'web_search_tool_result',
+        kind: 'search',
+        tool_use_id: 'weather-search',
+        content: [
+          {
+            type: 'web_search_result',
+            url: 'https://example.com/weather',
+            title: '宁波天气',
+            snippet: '模拟预报',
+            site_name: 'Example',
+            site_icon: null,
+            page_age: null,
+          },
+        ],
+      },
+    ])
     await page.locator('textarea').fill('宁波明天天气怎么样')
     await page.getByRole('button', { name: '发送', exact: true }).click()
     await page.getByText('已通过联网搜索获取宁波天气。').waitFor()
+    await page.getByText(/已自动查询 宁波市? 当地信息/).waitFor()
     assert(
       chats.at(-1).tools.some((tool) => tool.type === 'deepseek_web_search'),
       'weather API failure should fallback to web search'

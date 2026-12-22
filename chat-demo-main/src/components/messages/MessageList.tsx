@@ -25,6 +25,9 @@ import { closeSearchPanel } from '../search/searchPanelState.js'
 import { AssistantMessage } from './AssistantMessage.js'
 import { ScrollToBottomContext } from './scrollContext.js'
 import { UserMessage } from './UserMessage.js'
+import { FindBar } from './ReadingTools.js'
+import { isModalOpen } from '../base/Modal.js'
+import { useMobileSider } from '../sider/mobileSiderState.js'
 import type { Message } from '../../services/chat/types.js'
 import styles from './MessageList.module.css'
 
@@ -60,6 +63,7 @@ export const MessageList = ({
     hidden: boolean
     composerRef: RefObject<HTMLDivElement>
     showComposer: () => void
+    jumpToLatest?: () => void
   }) => ReactNode
 }) => {
   const t = useTranslate()
@@ -77,6 +81,42 @@ export const MessageList = ({
   const messages = getVisibleMessages(session)
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null)
   const [composerHidden, setComposerHidden] = useState(false)
+  const [awayFromBottom, setAwayFromBottom] = useState(false)
+  const updateJump = useCallback(
+    (el: HTMLElement) => {
+      if (__HARMONY_APP__ && isMobile && !hover) {
+        setAwayFromBottom(el.scrollHeight - el.scrollTop - el.clientHeight > 160)
+      }
+    },
+    [isMobile, hover]
+  )
+  const [finding, setFinding] = useState(false)
+  const find = useCallback(() => setFinding(true), [])
+  const onJump = useCallback(() => {
+    stickyRef.current = false
+  }, [])
+  useEffect(() => {
+    const shortcut = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.altKey ||
+        event.shiftKey ||
+        !(event.ctrlKey || event.metaKey) ||
+        event.key.toLowerCase() !== 'f' ||
+        isModalOpen() ||
+        useMobileSider.getState().open ||
+        editorRef.current
+      ) {
+        return
+      }
+      event.preventDefault()
+      find()
+      scrollRef.current?.querySelector<HTMLInputElement>('[role=search] input')?.select()
+    }
+    document.addEventListener('keydown', shortcut)
+    return () => document.removeEventListener('keydown', shortcut)
+  }, [find])
   const lastSuggestion = useRef<{ original: string; inserted: string } | null>(null)
   const activeEditor = messages.some((message) => message.id === editingMessageId)
     ? editingMessageId
@@ -111,6 +151,7 @@ export const MessageList = ({
     const keepVisible = () => {
       if (!editor) {
         scrollToBottom()
+        updateJump(scroll)
         return
       }
       const viewport = scroll.getBoundingClientRect()
@@ -136,7 +177,7 @@ export const MessageList = ({
       observer.observe(editor)
     }
     return () => observer.disconnect()
-  }, [activeEditor, separateScroll, scrollToBottom])
+  }, [activeEditor, separateScroll, scrollToBottom, updateJump])
 
   // 切换版本后将选择器留在原位置，避免回答长短变化导致操作区跳出视口。
   useLayoutEffect(() => {
@@ -219,6 +260,7 @@ export const MessageList = ({
       const top = Math.max(0, el.scrollTop)
       const delta = top - scrollTopRef.current
       const nearBottom = isNearBottom(top)
+      updateJump(el)
       // 仅在用户向上滚动时停止跟随底部，布局或内容增高时保持跟随状态。
       if (nearBottom && (!hideComposerOnScroll || delta > 0)) {
         stickyRef.current = true
@@ -298,7 +340,7 @@ export const MessageList = ({
       el.removeEventListener('touchmove', onTouchMove)
       el.removeEventListener('wheel', onWheel)
     }
-  }, [hideComposerOnScroll, isMobile, separateScroll, scrollToBottom])
+  }, [hideComposerOnScroll, isMobile, separateScroll, scrollToBottom, updateJump])
 
   const lastIndex = messages.length - 1
   const lastTurnUserIndex =
@@ -342,6 +384,14 @@ export const MessageList = ({
         className={clsx(styles.container, separateScroll && styles.compact, hover && styles.hover)}
       >
         <div ref={separateScroll ? scrollRef : undefined} className={styles.scroll}>
+          {finding ? (
+            <FindBar
+              content={contentRef}
+              scroll={scrollRef}
+              close={() => setFinding(false)}
+              onJump={onJump}
+            />
+          ) : null}
           <div ref={contentRef} className={styles.column} data-content-enter>
             {session.ephemeral ? (
               <p className={styles.incognitoNote} role="note">
@@ -358,6 +408,7 @@ export const MessageList = ({
                   isFirst={index === 0}
                   isLast={index === lastIndex || index === lastIndex - 1}
                   canRecall={index === lastTurnUserIndex}
+                  onFind={find}
                   onRecalled={focusComposer}
                   busy={streaming}
                   editing={message.id === activeEditor}
@@ -388,6 +439,15 @@ export const MessageList = ({
           hidden: hideComposerOnScroll && composerHidden,
           composerRef,
           showComposer: () => setComposerHidden(false),
+          jumpToLatest:
+            __HARMONY_APP__ && isMobile && !hover && awayFromBottom && !finding
+              ? () => {
+                  stickyRef.current = true
+                  setComposerHidden(false)
+                  setAwayFromBottom(false)
+                  scrollToBottom()
+                }
+              : undefined,
         })}
       </div>
     </ScrollToBottomContext.Provider>

@@ -2,9 +2,20 @@
 
 ## 工作区
 
+- **1.8.0 定位与回答标注**　`localInfo.ts` 在访问设备和缓存之前判断本轮是否需要所在地。明确城市优先，未指定城市的天气问题按直接问法识别。仅问所在城市时不额外自动开启搜索。超过 256 字符的查询、常见技术讨论和明确拒绝查询的问法会保守跳过自动查询。实时行情提醒同时要求行情主题和查询意图。回答中的「已自动查询」需有搜索结果，Open-Meteo 的「数据来源」与是否生成图表无关。旧会话中已有的定位和来源快照保持原样。`local-info-charts` 覆盖普通问题、指定城市、缓存命中后的下一轮、真实本地需求与误提示。
+
+- **1.8.0 桌面卡片**　`ChatFormAbility` 提供 2×2 快捷入口和 4×2 最近对话卡片，`QuickShortcut` 校验路由参数，按 ID 打开普通会话。卡片进程和主应用分开写入注册表与摘要快照。标题默认关闭，防截屏或隐私状态未知时隐藏，快照超过 24 小时后下次刷新隐藏。通透背景由[桌面卡片配置](https://developer.huawei.com/consumer/cn/doc/harmonyOS-guides/arkts-ui-widget-configuration/)和系统决定。
+- **1.8.0 跨设备取图**　`RemoteImages` 使用[协同服务](https://developer.huawei.com/consumer/cn/doc/harmonyOS-references/servicecollaboration-collaborationservice/)的双参数菜单。SDK 会警告 API 23，随附声明中双参数重载从 API 12 可用。仅平板和 2in1 且具备对应系统能力时显示。回传上限 9 张、40 MiB，前端检查文件头、当前草稿和 Key 后交普通附件上传流程。远端扫描以图片返回。
+- **1.8.0 近场分享**　`ShareOut` 只在分享预览中点选[碰一碰](https://developer.huawei.com/consumer/cn/doc/doccenter-advanced-features/bpta-application-knock-file-share/)或[隔空传送](https://developer.huawei.com/consumer/cn/doc/doccenter-advanced-features/bpta-application-gesture-share)后注册发送。隔空传送需 API 20+。退出、切后台、主动取消或等待 60 秒后注销监听。系统接手后由接收端确认结果。
+- **1.8.0 单手布局**　`chat-demo:hand-preference` 默认标准。手动左右布局不订阅系统事件。选择智感握姿后，前台窄屏手机在非悬停模式下按需加载 [Motion](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/motion-guidelines/)，需 API 20+、对应硬件和 `ohos.permission.DETECT_GESTURE`。握姿稳定 350 ms 后切换样式，双手或检测失败恢复标准布局。
+
+- **1.8.0 对话整理与阅读**　侧栏的文件夹、收藏和置顶使用 `chat-demo:organizer`，只保存关联和名称。收藏跳转可切换到原消息版本。撤回保留兄弟提问及其他回答版本。会话保存事务按摘要引用回收附件，历史残留可到「数据管理 → 本地存储」统计后清理。查找入口位于最近一条提问下方，支持跨行内标记匹配；回答含至少两个标题时显示目录。
+- **1.8.0 备份**　导出 ZIP 使用兼容的 v3 格式及 `deepseek_go: 1` 扩展，保留分组和整理信息。文档原件与个性化资料默认不导出，恢复偏好另需勾选。会话及附件先提交 IndexedDB，再写入本机整理信息和已选择的偏好。两种存储不共享事务。ZIP 未加密，排除应用保存的 Key。鸿蒙导出前检查成品 512 MiB 上限，原生端超限时回复状态码 4。详见 [归档格式](../chat-demo-main/src/services/chat/history/README.md)。
+- **1.8.0 用量**　`chat-demo:token-usage-v1` 按北京时间保留近 30 天各模型的本机汇总。收到 `message_stop` 后计入一次，含记忆和追问，不含无痕、语音和文件解析。按 [官方价格](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/) 和请求开始时段在本地估算，费率维护在 `services/api/usage.ts`。未覆盖的计费时段显示破折号。
+- **1.8.0 扫描和朗读**　[文档扫描](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-guides/vision-documentscanner/) 依赖手机或平板的 `SystemCapability.AI.Component.DocScan`，最多 9 页、整批 40 MiB，仅在原生半模态完全关闭后启动，扫描保存后按普通附件处理。朗读通过 `ReadingSession` 注册 AVSession 和音频播放长时任务，锁屏只显示通用标题，本机继续重读当前短句，在线朗读恢复 AudioContext。页面退出会关闭原生弹窗及失效分享任务。
 - **1.7.2 备份、图表和附件**　ZIP 读写共用未压缩大小限制（清单 64 KiB、其他单条 64 MiB、总量 2 GiB），导入在读目录时拦截，导出复用 Blob 大小。Mermaid 关闭流程图 HTML 标签并保留 SVG 清洗。附件保存复用系统状态，取消时静默，失败可重试。待真机验证文件选择器和大备份。
 - **1.7.2 输入与分享**　普通和无痕新对话分别使用 `null` 和 `PRIVATE_DRAFT`，发送和转移草稿沿用所属模式。输入时复用系统提示词的 Token 估算，提交时才组装附件。浏览器 `security-stability` 已验证跳过无效分享、切换模式保留草稿、普通请求和 IndexedDB 隔离，待真机验证系统分享。
-- **当前版本**：源码 `1.7.2`（`versionCode: 1000026`），包名保持 `com.pocketchat.deepseek`（覆盖安装依赖）。接手时用 `git status --short` 和 `git log -1 --oneline` 查看状态。
+- **当前版本**　源码 `1.8.0`（`versionCode: 1000027`），包名保持 `com.pocketchat.deepseek`（覆盖安装依赖）。接手时用 `git status --short` 和 `git log -1 --oneline` 查看状态。
 - **1.7.1 审查修复与加固**：完成高/中/低危全量代码审查修复——鸿蒙原生层加固 `ShareInbox` 外部 `file://` URI 白名单与异步分块读取、`FileSaver`/`ShareOut` 零冗余分块异步写入、`Index` 的 `windowStatusChange` SysCap 守卫与 API 12–25 原生主题同步、`BackgroundReply` API 13–25 通知设置回退、`LocalSpeech`/`TextScanner`/`LocationService`/`WindowPrivacy`/`ShareOut` 资源与并发修复；前端加固 ZIP 炸弹体积与压缩比限制、来源与引用 `http:`/`https:` 校验、HTML/SVG 活跃附件下载隔离、鸿蒙应用内图片预览弹窗与文档原生保存、Mermaid `<img/...>` 与 SVG/CSS 清洗、`viewport.ts` 纵向缩放软键盘修复、`Spectrum` `-Infinity`/`NaN` 修复、`harmony.ts` 单路分发与 `AbortSignal` 支持、`memory.ts` 队列超时与版本冲突防护、`sse.ts` 中止语义、`store.ts`/`backup.ts` 持久化与无痕内存边界、朗读/录音重采样、浮层 `visualViewport` 与无障碍、顶层 `ErrorBoundary`。
 - **最近 HAP 包**（仅用户明确要求时打包当前源码；更早版本的包保存在本地 `HAPS/`，SHA-256 见 GitHub Releases 与 Git 历史）：
   - `1.7.0` 测试包：`HAPS/Deepseek-GO-1.7.0-unsigned.hap`（构建自 `ef65512`，`1000024`，SHA-256 `41268f01e4dfd9b87f636fc8713f5fc99108079af08ee7bac5a74925404b48c4`），在上一份测试包基础上统一附件入口、原生弹层提前回传结果、位置信息移至隐私并预渲染设置页签。HarmonyOS 26.0.0 SDK Release 构建跳过签名、无签名块；包内核对 `com.pocketchat.deepseek`、`1.7.0` / `1000024`、Release 非调试、最低 API 12、目标 API 26、`VIBRATE` 与 `APPROXIMATELY_LOCATION` 权限、`ohos.ability.shortcuts`、沉浸光感配置、155 个网页资源（与 `rawfile/chat/` 逐字节一致）、1024 × 1024 双图层启动器图标、欢迎页 Logo、上游许可证和图像授权声明。待用户签名安装真机实测。
@@ -26,9 +37,11 @@
 
 ### 沉浸光感开关
 
+- **1.8.0 新增控件**　鸿蒙网页侧在 [harmony.css](../chat-demo-main/src/app/harmony.css) 集中处理 `data-glass`。回答目录、侧栏快捷入口、文件夹操作、本地存储和分享选项使用 `capsule`，确认主按钮使用 `accent`，消息操作区使用 `tools` 提供按下、键盘焦点与收藏选中反馈。仅 `floating` 查找栏和回到底部按钮采样背景，键盘、窗口过渡及抽屉遮盖时停用模糊。关闭开关、减少透明度、高对比度、强制颜色或缺少模糊支持时保留基础样式。
+
 - **应用级静态配置**：[`harmony/entry/src/main/module.json5`](../harmony/entry/src/main/module.json5) 的 `module.metadata` 配置 `ohos.arkui.UIMaterial.state = "enable"`（要求 `targetSdkVersion >= 26.0.0`），作用于支持系统材质的原生 ArkUI 组件（`default`/省略沿用默认，`disable` 全局禁用）。排查用 `uiMaterial.getMaterialInfo()` 与 `uiMaterial.isImmersiveMaterialSupported()`。[启用指南](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/arkts-immersive-light-sense-enable) · [组件适配](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/arkts-immersive-light-sense-component-adaptation/)
 - **前端与原生联动**：设置项「通用设置 → 外观 → 沉浸光感」默认开启（`chat-demo:immersive-light`），由 [`App.tsx`](../chat-demo-main/src/app/App.tsx) 更新 `data-immersive-light`，[`ChatInput.module.css`](../chat-demo-main/src/components/chatInput/ChatInput.module.css) 控制半透明底、模糊与高光（软键盘弹起、抽屉/弹窗过渡、减少透明度或高对比度时自动降级）。支持原生材质的 API 26 设备会给窄屏透明顶栏操作按钮应用 `THIN` 材质，并在「识别图片文字」使用带 `SymbolGlyph` 图标的 `CustomDialogController` 系统背板弹窗。
-- **扩展光感（原生弹层）**：`DeviceBridge` 在 API 26 且 `supportsImmersiveMaterial()` 时上报 `immersiveUi`。设备支持识字时，回形针统一为「添加附件」入口（含上传图片或文件、拍照识字、从图库识字三项），不再保留独立识字按钮；不支持识字时回形针保持直接上传。网页侧仅在 `immersiveUi` 且「沉浸光感」开启时，经 `native-menu`（会话「…」、右键和触屏长按菜单）、`native-confirm`（删除会话、清空历史、清空记忆、删除人设卡）和 `native-sheet`（「添加附件」半模态）请求 [`ImmersiveUi.ets`](../harmony/entry/src/main/ets/services/ImmersiveUi.ets) 的原生弹层；其他情况或返回 `unavailable` 时使用网页菜单或弹窗（按钮数量不随光感开关变化）。桌面快捷方式「识别图片文字」通过 `useScanText` 直接打开原生/网页拍照或图库选择。弹窗用 `CustomDialogController`（`customStyle: false`），半模态挂在 `Index.ets` 的 `bindSheet`，2 秒内未出现视为失败；全部原生弹层在 `onWillDisappear` 即发回结果（保留 `onDidDisappear`/`onDisappear` 兜底），网页侧用 ref 防止重复点击并在打开与识字忙碌期间保持按钮非禁用态（仅设 `aria-expanded` / `aria-busy`），避免关闭后变灰或恢复滞后。`DeviceBridge` 同一时间只允许一个原生弹层（含识字菜单）。顶栏按钮材质改为 `interactive: true` 并带 `lightEffect`，点按时 `SymbolGlyph` 播放 `BounceSymbolEffect`。网页侧悬浮按钮和胶囊开关的玻璃样式由 `--glass-*` 变量控制，减少透明度、高对比度或强制颜色时降级。
+- **扩展光感（原生弹层）**：`DeviceBridge` 在 API 26 且 `supportsImmersiveMaterial()` 时上报 `immersiveUi`。设备支持识字或文档扫描时，回形针打开「添加附件」，按设备能力显示上传、扫描、拍照识字和图库识字。两项能力均不支持时直接上传。网页侧仅在 `immersiveUi` 且「沉浸光感」开启时，经 `native-menu`（会话「…」、右键和触屏长按菜单）、`native-confirm`（删除会话、清空历史、清空记忆、删除人设卡）和 `native-sheet`（「添加附件」半模态）请求 [`ImmersiveUi.ets`](../harmony/entry/src/main/ets/services/ImmersiveUi.ets) 的原生弹层；其他情况或返回 `unavailable` 时使用网页菜单或弹窗（按钮数量不随光感开关变化）。桌面快捷方式「识别图片文字」通过 `useScanText` 直接打开原生/网页拍照或图库选择。弹窗用 `CustomDialogController`（`customStyle: false`），半模态挂在 `Index.ets` 的 `bindSheet`，2 秒内未出现视为失败；除文档扫描需等待半模态完全关闭外，其他原生弹层在 `onWillDisappear` 即发回结果（保留 `onDidDisappear`/`onDisappear` 兜底），网页侧用 ref 防止重复点击并在打开与识字忙碌期间保持按钮非禁用态（仅设 `aria-expanded` / `aria-busy`），避免关闭后变灰或恢复滞后。`DeviceBridge` 同一时间只允许一个原生弹层（含识字菜单）。顶栏按钮材质改为 `interactive: true` 并带 `lightEffect`，点按时 `SymbolGlyph` 播放 `BounceSymbolEffect`。网页侧悬浮按钮和胶囊开关的玻璃样式由 `--glass-*` 变量控制，减少透明度、高对比度或强制颜色时降级。
 
 ### 原生服务与消息通道
 
@@ -59,7 +72,7 @@
   - **1.7.0 撤回与分支**：支持撤回上一轮、从消息创建对话分支及侧栏分支分组展示（`branches.ts`、`sessionGroups.ts`）。
   - **猜你想问**：`chat-demo:suggested-questions`（默认关），前台回答完成后用 Flash 生成最多 3 条建议，点按填入草稿不覆盖已有输入。
 - **个性化与记忆**（[`personalization.ts`](../chat-demo-main/src/services/personalization.ts)、[`memory.ts`](../chat-demo-main/src/services/memory.ts)）：
-  - 写入 localStorage：`chat-demo:custom-instructions`（每项 ≤ 1500 字）、`chat-demo:memory`（每条 ≤ 200 字，≤ 100 条）、`chat-demo:persona-cards`（≤ 24 张，提示词 ≤ 4000 字）；不随历史导出或清空对话删除。
+  - 写入 localStorage：`chat-demo:custom-instructions`（每项 ≤ 1500 字）、`chat-demo:memory`（每条 ≤ 200 字，≤ 100 条）、`chat-demo:persona-cards`（≤ 24 张，提示词 ≤ 4000 字）；只有选择「附带个性化和偏好」才会随历史导出。清空对话保留这些设置。
   - 会话首轮将记忆冻结为 `Session.memorySnapshot`，后续轮次仅剔除已删条目（新增/修改从下个新对话生效），防止每轮变动 `system` 破坏前缀缓存。
   - 后台提炼与整理共用串行 Promise 队列，使用 `deepseek-flash`（独立请求 `high`），本地保守过滤疑似密钥/密码/证件/银行卡条目。
 - **附件、余额与上下文**：
@@ -111,7 +124,10 @@
 - 单项运行：`node tests/harmony/run.mjs <片段>`；设置 `SHOTS_DIR=<目录>` 可保存截图。
 - 重新生成 README 截图：`pnpm screenshots`（脚本 `readme-shots.mjs`，输出到 `assets/images/screenshots/`）。
 
-当前回归脚本（19 项，全部使用模拟 DeepSeek API 与模拟 ArkWeb 端口）：
+当前有 21 项回归，使用模拟 DeepSeek API、ArkWeb 端口或原生控制器。
+
+- `document-scan` 检查扫描取消、重复操作、分块读取、文件格式和大小、资源关闭及原生 512 MiB 保存边界。`adaptation` 补充扫描落入草稿、错误重试、用量统计和无痕隔离。
+- `reading-lifecycle` 检查系统播控、长时任务、本机朗读和分享、退出弹窗。`device-features` 补充两种朗读暂停继续和超限备份。对话及编辑用例覆盖撤回、清理、整理信息回导和对话查找。
 
 - `adaptation`：顶栏对齐、返回手势分层、字体缩放、键盘安全区、无痕对话、后台通知、2in1 快捷键/右键菜单，以及旧内核备份导入、大附件进度、重开设置、合并跳重与损坏归档回滚。
 - `appearance-settings`：默认主题色、背景跟随主题色、设置项分隔。
@@ -135,6 +151,7 @@
 
 ### 静态检查与 HAP Release 打包
 
+- **1.8.0 源码验证**　类型、Oxlint、Web 与鸿蒙前端生产构建及 23/23 项回归通过。HarmonyOS 26.0.0 SDK 的 CodeLinter 错误级检查和 `default@CompileArkTS` 编译通过，最低兼容 API 12。现有 `HAPS/Deepseek-GO-1.8.0-unsigned.hap` 来自 `333e227`，不含本次新增的四项功能。Windows 下 pnpm 11 复用已安装依赖时可在当前进程设置 `pnpm_config_verify_deps_before_run=false`、`pnpm_config_shell_emulator=true`。
 - **1.7.1 全面验证与未签名包**：类型检查（`pnpm type`）、Lint（`pnpm lint`）、Web 与鸿蒙双端生产构建、19/19 项浏览器回归（含 `security-stability`）、HarmonyOS 26.0.0（`26.0.0.865`）`codelinter` 与 `hvigorw assembleHap` Release 打包及 HAP 元数据核验（`1.7.1` / `1000025`、`rawfile/chat/` 155/155 逐字节一致、无签名块、含 `LICENSE` 与 `ARTWORK-NOTICE.txt`）全部通过；未签名产物已归档至 `HAPS/Deepseek-GO-1.7.1-unsigned.hap`（SHA-256：`6d04a7ab6fb56af8a1acb93b858dd67998cc6c8659ba476c47dfd192640dee15`）；未连接真机。
 - **工具位置**：本机没有 pnpm、DevEco Studio 或系统 Java 时，命令行工具、Node 和 Java 的路径及等价命令见根目录 `AGENTS.local.md`。`PackageHap` 需要 Java，缺少时 ArkTS 编译通过但打包报 `00308018 Unknown Error`。
 - **前端检查**（在 `chat-demo-main/`）：`pnpm type`、`pnpm lint`、`pnpm build:harmony`、`pnpm build`。
@@ -149,10 +166,13 @@
 
 ### 真机待验证清单
 
+- **1.8.0 鸿蒙功能**　两种尺寸的卡片首次添加、刷新、删除对话、标题隐私和冷启动跳转。同账号平板或 2in1 调用手机拍照、扫描及图库，测试取消和多图回填。两台兼容设备验证碰一碰、隔空传送和切后台撤销。兼容手机验证左右换手、双手恢复标准、软键盘、折叠悬停和不支持时的手动选择。
+
 > 1.4.2–1.6.0 已在真机（含 HOP-AL10 / HarmonyOS 7.0.0.111）确认通过：离线语音与首次麦克风授权、拍照/图库识字与弹窗取消、侧滑返回分层、跟随系统深浅色、系统字体缩放、后台生成通知与点击回会话、余额明细加载、内屏旋转锁定、软键盘换行、展开态收起侧栏反复点按无回跳、内屏挖孔居中与设置无横向溢出。
 
 当前仍待真机实测：
 
+- **1.8.0**　覆盖安装后的历史数据、长对话查找、文档扫描拍摄与图库多页回填、PDF 可用性、后台和锁屏朗读、耳机播控、分享防重入及离开页面时的弹窗回收。用真实大备份检查内存、文件管理器和恢复偏好，核对实际 API 账单。
 - **1.7.0 新增**：模糊定位首次授权与二次引导去设置、本机反地理编码中英文结果、切后台取消定位；真实模型在主动/按需图表与实时汇率提示下的表现；撤回/分支与系统触感反馈实际手感；桌面长按快捷方式在启动器中的显示与冷热启动；原生光感菜单、确认弹窗和「添加附件」半模态在深浅主题、悬浮窗和 2in1 下的材质与位置；原生弹层 `onWillDisappear` 提前发回结果后的关闭响应速度，以及从半模态选择「上传图片或文件」后网页文件选择器能否稳定打开；设置弹窗非激活页签使用 `content-visibility: hidden` + `inert` 在真机（含 Pura X Max）上的稳定性与切换耗时（`settings-tab-switch` / `hitrace`），如遇异常可退回 `hidden`。
 - **1.6.0 延续**：设置页签快速切换首帧高亮（ArkWeb 实机）、键盘掉帧修复后的 `hitrace` 对比、原生光感顶栏分层、防截屏/录屏/投屏、折叠屏全屏悬停 + 键盘组合、平板分屏与 2in1 跨应用拖拽。
 - **既有跨形态与文件流**：系统分享面板列出 Deepseek GO 及跨应用接收/打开分享导出的 Markdown 与长图、导出到文件管理器；2in1 相机/语音与系统快捷键冲突；ArkWeb 双指缩放与单指上滑取消语音手感；真实 API 下的长图缩放补传、余额与上下文超限恢复；华为上架自检对分层图标的裁切校验；覆盖安装后 localStorage 数据保留。

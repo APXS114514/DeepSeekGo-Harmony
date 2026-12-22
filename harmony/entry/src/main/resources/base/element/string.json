@@ -1,5 +1,15 @@
 {
   "string": [
+    { "name": "card_name", "value": "Deepseek GO" },
+    { "name": "card_description", "value": "快速开始对话、语音提问、识字或扫描文档，宽卡片可直达最近对话。" },
+    { "name": "card_text", "value": "图片识字" },
+    { "name": "card_document", "value": "扫描文档" },
+    { "name": "card_recents", "value": "最近对话" },
+    { "name": "card_empty", "value": "暂无对话" },
+    { "name": "card_first", "value": "最近的对话" },
+    { "name": "card_second", "value": "上一个对话" },
+    { "name": "card_third", "value": "更早的对话" },
+    { "name": "reading_title", "value": "回答朗读" },
     {
       "name": "microphone_reason",
       "value": "用于录音并转写为输入框草稿"
