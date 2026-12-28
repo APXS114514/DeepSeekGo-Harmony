@@ -73,7 +73,7 @@ export class TextScanner {
   }
 
   private async recognize(uri: string): Promise<string> {
-    const file = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
+    const file: fileIo.File = await fileIo.open(uri, fileIo.OpenMode.READ_ONLY);
     let source: image.ImageSource | null = null;
     let pixelMap: image.PixelMap | null = null;
     try {
@@ -106,7 +106,7 @@ export class TextScanner {
         }
       }
       try {
-        fileIo.closeSync(file);
+        await fileIo.close(file);
       } catch {
         hilog.warn(0x0000, 'PocketChat', 'Cannot close scanned image');
       }
